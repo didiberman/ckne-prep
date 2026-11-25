@@ -1,57 +1,105 @@
-# CKNE Simulator – Questions & Worked Answers
+# CKNE prep – questions, answers and real practice labs
 
-All 20 questions of the Cilium / Kubernetes-networking exam simulator, extracted one by one from the screenshots (verbatim scenario text), each with a worked answer below it.
+Prep material for the Cilium / Kubernetes networking exam, based on the 20 simulator questions:
 
-Every question lives in its own file in [`questions/`](./questions). Each file has the same layout:
+- **Questions and worked answers.** The scenario text is verbatim from the simulator. Each answer covers the idea, commands, YAML, verification and gotchas.
+- **A disposable lab for every question.** Each lab is a real kubeadm + Cilium cluster on Hetzner Cloud with the same hosts, namespaces, workloads, `/course/<n>/` templates and traps as the question, plus an **automatic grader**.
+- **Tested answers.** Every answer was run end to end on its lab: the grader fails, the solution is applied, the grader passes.
 
-1. **Host / Topics** – which node to `ssh` to and the doc topics
-2. **Scenario (as given)** – the question text as shown in the simulator
-3. **Answer** – the idea, commands and YAML, step by step
-4. **Verify** – how to check it worked
-5. **Gotchas** – the usual traps
+## Start a lab
 
-**All in one file:** [ALL-QUESTIONS-AND-ANSWERS.md](ALL-QUESTIONS-AND-ANSWERS.md) – all 20 questions first, all answers at the bottom (with jump links between each question and its answer). It is generated from the per-question files – edit those, then run `python3 scripts/build-all-in-one.py`.
+### Option A – from GitHub (nothing to install)
 
-## Hands-on labs
+1. **Actions → `lab-up` → Run workflow**
+   - `questions`: 1–3 questions, e.g. `q05 q12`
+   - `ttl_hours`: destroyed automatically after this (default 4)
+   - `my_ip` *(optional)*: your IP/CIDR. SSH and NodePorts are then only reachable from it. If empty, SSH is open but key-only.
+2. When it's done (~3–8 min), the **run summary** shows `ssh root@<ip>` and the task.
+3. Work on it: `ssh root@<ip>`. You're root on the question's host (`k` = kubectl).
+4. Finished? **Actions → `lab-down`** (questions or `all`). If you forget, `lab-reaper` destroys it after `ttl_hours`.
 
-Every question can be practised on a real, disposable cluster on Hetzner Cloud, with a grader:
+At most 3 labs run at the same time.
 
-```
+### Option B – from your laptop
+
+Needs `terraform`, `jq`, `ssh`, `curl`, and `gcloud` logged in (the Hetzner token is read from
+GCP Secret Manager). Alternatively, set `HCLOUD_TOKEN`.
+
+```bash
 cd labs
-./lab up q05      # build the environment of question 5
-./lab ssh q05     # work on it
-./lab verify q05  # grade it
-./lab down q05    # destroy it
+./lab list            # the 20 questions
+./lab up q05          # create the lab, then print the task
+./lab ssh q05         # you are root on ckne8532
+./lab verify q05      # grade your work: PASS/FAIL per requirement
+./lab solve q05       # reference solution (spoiler)
+./lab down q05        # destroy it
 ```
 
-Labs can also be started from GitHub Actions (`lab-up`, up to 3 at a time). See [labs/README.md](labs/README.md).
+Labs started in GitHub can be used from the laptop too, because their Terraform state is in GCS:
 
-## Index
+```bash
+export CKNE_STATE_BUCKET=didiberman-ckne-labs-tfstate
+./lab info q05 && ./lab verify q05 && ./lab down q05
+```
 
-| # | Topic | Host | File |
-|---|---|---|---|
-| 1 | Cilium per-Service LB algorithm (Maglev) | ckne1074 | [q01](questions/q01-cilium-maglev-lb-algorithm.md) |
-| 2 | NetworkPolicies in a locked-down namespace | ckne8532 | [q02](questions/q02-network-policies-congo-payments.md) |
-| 3 | Istio ambient, waypoint, AuthorizationPolicy | ckne9348 | [q03](questions/q03-istio-ambient-waypoint.md) |
-| 4 | Service `targetPort`, scale, LoadBalancer w/o NodePort (MetalLB) | ckne2705 | [q04](questions/q04-service-loadbalancer-metallb.md) |
-| 5 | WireGuard transparent encryption + tcpdump | ckne8532 | [q05](questions/q05-cilium-wireguard-encryption.md) |
-| 6 | DaemonSet on host network (node-exporter) + Prometheus query | ckne5291 | [q06](questions/q06-daemonset-node-exporter.md) |
-| 7 | Gateway API GRPCRoute | ckne4619 | [q07](questions/q07-gateway-api-grpcroute.md) |
-| 8 | Cilium Egress Gateway | ckne2705 | [q08](questions/q08-cilium-egress-gateway.md) |
-| 9 | Cilium L7 (HTTP) egress policy | ckne1074 | [q09](questions/q09-cilium-l7-policy-hubble.md) |
-| 10 | tcpdump a Pod, find receiver of a code | ckne9348 | [q10](questions/q10-tcpdump-debug-pod.md) |
-| 11 | Native sidecar with conntrack + capabilities | ckne1074 | [q11](questions/q11-native-sidecar-conntrack.md) |
-| 12 | Gateway API Inference Extension | ckne4619 | [q12](questions/q12-inference-extension.md) |
-| 13 | `externalTrafficPolicy: Local` + ClientIP affinity | ckne8532 | [q13](questions/q13-service-external-traffic-policy.md) |
-| 14 | Policy audit mode, deny policies, Hubble AUDIT | ckne4619 | [q14](questions/q14-cilium-audit-mode-deny-policies.md) |
-| 15 | Cilium BGP Control Plane | ckne5291 | [q15](questions/q15-cilium-bgp-control-plane.md) |
-| 16 | NetworkPolicy for a team CoreDNS | ckne5291 | [q16](questions/q16-networkpolicy-coredns-loire.md) |
-| 17 | initContainer with nftables redirect | ckne2705 | [q17](questions/q17-initcontainer-nftables-redirect.md) |
-| 18 | Gateway API TLS termination + HTTP→HTTPS redirect | ckne9348 | [q18](questions/q18-gateway-api-tls-redirect.md) |
-| 19 | CoreDNS logging + rewrite | ckne8532 | [q19](questions/q19-coredns-rewrite-and-logging.md) |
-| 20 | Service without selector + manual EndpointSlice | ckne5291 | [q20](questions/q20-service-without-selector-endpointslice.md) |
+## SSH access
 
-## Quick cheat-sheet (recurring patterns)
+| Key | Where it lives | Used by |
+|---|---|---|
+| **Your own key** | private key only on your machine. Its public half is on your GitHub account (github.com/settings/keys) or in repo variable `CKNE_SSH_PUBLIC_KEYS` | plain `ssh root@<ip>` |
+| **Per-lab key** | generated per lab, stored in the Terraform state (local, or GCS for GitHub-created labs) | `./lab ssh`, `./lab verify`, `./lab solve` |
+
+**Another machine.** Create a key there (`ssh-keygen -t ed25519`) and add its public key to
+your GitHub account, or append it to `CKNE_SSH_PUBLIC_KEYS` (one key per line). Labs created
+after that accept it. Alternatively, clone the repo, log in with `gcloud`, set
+`CKNE_STATE_BUCKET` and use `./lab ssh <q>`, which fetches the per-lab key from the state.
+
+## Questions
+
+| # | Topic | Host | VMs | Question + answer |
+|---|---|---|---|---|
+| 1 | Cilium per-Service LB algorithm (Maglev) | ckne1074 | 1 | [q01](questions/q01-cilium-maglev-lb-algorithm.md) |
+| 2 | NetworkPolicies in a locked-down namespace | ckne8532 | 1 | [q02](questions/q02-network-policies-congo-payments.md) |
+| 3 | Istio ambient, waypoint, AuthorizationPolicy | ckne9348 | 1 | [q03](questions/q03-istio-ambient-waypoint.md) |
+| 4 | Service `targetPort`, scale, LoadBalancer w/o NodePort (MetalLB) | ckne2705 | 1 | [q04](questions/q04-service-loadbalancer-metallb.md) |
+| 5 | WireGuard transparent encryption + tcpdump | ckne8532 | 2 | [q05](questions/q05-cilium-wireguard-encryption.md) |
+| 6 | DaemonSet on host network (node-exporter) + Prometheus query | ckne5291 | 1 | [q06](questions/q06-daemonset-node-exporter.md) |
+| 7 | Gateway API GRPCRoute | ckne4619 | 1 | [q07](questions/q07-gateway-api-grpcroute.md) |
+| 8 | Cilium Egress Gateway | ckne2705 | 1 | [q08](questions/q08-cilium-egress-gateway.md) |
+| 9 | Cilium L7 (HTTP) egress policy | ckne1074 | 1 | [q09](questions/q09-cilium-l7-policy-hubble.md) |
+| 10 | tcpdump a Pod, find receiver of a code | ckne9348 | 1 | [q10](questions/q10-tcpdump-debug-pod.md) |
+| 11 | Native sidecar with conntrack + capabilities | ckne1074 | 1 | [q11](questions/q11-native-sidecar-conntrack.md) |
+| 12 | Gateway API Inference Extension | ckne4619 | 1 | [q12](questions/q12-inference-extension.md) |
+| 13 | `externalTrafficPolicy: Local` + ClientIP affinity | ckne8532 | 2 + terminal | [q13](questions/q13-service-external-traffic-policy.md) |
+| 14 | Policy audit mode, deny policies, Hubble AUDIT | ckne4619 | 1 | [q14](questions/q14-cilium-audit-mode-deny-policies.md) |
+| 15 | Cilium BGP Control Plane | ckne5291 | 1 | [q15](questions/q15-cilium-bgp-control-plane.md) |
+| 16 | NetworkPolicy for a team CoreDNS | ckne5291 | 1 | [q16](questions/q16-networkpolicy-coredns-loire.md) |
+| 17 | initContainer with nftables redirect | ckne2705 | 1 | [q17](questions/q17-initcontainer-nftables-redirect.md) |
+| 18 | Gateway API TLS termination + HTTP→HTTPS redirect | ckne9348 | 1 | [q18](questions/q18-gateway-api-tls-redirect.md) |
+| 19 | CoreDNS logging + rewrite | ckne8532 | 1 | [q19](questions/q19-coredns-rewrite-and-logging.md) |
+| 20 | Service without selector + manual EndpointSlice | ckne5291 | 1 | [q20](questions/q20-service-without-selector-endpointslice.md) |
+
+Each question file has the same layout: **Host / Topics**, **Scenario (as given)**, **Answer**,
+**Verify**, **Gotchas**.
+
+**[ALL-QUESTIONS-AND-ANSWERS.md](ALL-QUESTIONS-AND-ANSWERS.md)** has all questions first and all
+answers at the bottom, with jump links. It is generated: edit the files in `questions/`, then run
+`python3 scripts/build-all-in-one.py` (CI checks it is up to date).
+
+## What testing on the labs changed
+
+Running every answer against a real cluster found mistakes that only show up on current versions
+(Kubernetes 1.37, Cilium 1.20). They are fixed in the answers:
+
+| Q | Was | Correct |
+|---|---|---|
+| 1 | Helm `loadBalancer.algorithmAnnotation` (silently ignored) | `bpf.lbAlgorithmAnnotation`, merged into the existing `bpf:` block, then restart the agents |
+| 4 | `allocateLoadBalancerNodePort` (silently dropped → NodePort anyway) | `allocateLoadBalancerNodePorts` (plural), and remove an already allocated `nodePort` |
+| 8 | `enable-ipv4-egress-gateway` (CRD never appears) | `enable-egress-gateway` in `cilium-config`, then restart the operator and agents |
+| 14 | deny-only CNPs (switch the Pod to default-deny → DNS etc. AUDITed) | add `enableDefaultDeny: {egress: false}` |
+| 19 | `grep legacy-api` (also matches failed search-path lookups) | match exactly `legacy-api.indus.svc.cluster.local.` |
+
+## Cheat-sheet (recurring patterns)
 
 | Need | Use |
 |---|---|
@@ -59,6 +107,7 @@ Labs can also be started from GitHub Actions (`lab-up`, up to 3 at a time). See 
 | Make a Cilium config change active | `kubectl -n kube-system rollout restart ds/cilium` (and `deploy/cilium-operator` for operator settings) |
 | Cilium agent debug | `kubectl -n kube-system exec ds/cilium -- cilium-dbg …` |
 | Hubble flows | `cilium hubble port-forward &` then `hubble observe …` |
+| Deny rules without default-deny | `enableDefaultDeny: {egress: false}` next to `egressDeny` |
 | Native sidecar | `initContainers:` entry with `restartPolicy: Always` |
 | Pod needs to change network rules | `securityContext.capabilities.add: ["NET_ADMIN"]` (not `privileged`) |
 | Pod on the host network but cluster DNS | `hostNetwork: true` + `dnsPolicy: ClusterFirstWithHostNet` |
@@ -67,8 +116,47 @@ Labs can also be started from GitHub Actions (`lab-up`, up to 3 at a time). See 
 | Pin a route to one listener | `parentRefs[].sectionName` |
 | Namespace label for selectors | `kubernetes.io/metadata.name: <ns>` |
 
-## Important notes
+## Repository layout
 
-- **Every answer has been run end to end on the Hetzner labs in `labs/`** (setup → grader fails → solution → grader passes). They were not run against the real simulator clusters, though. Labels (`app=…`), exact resource names in templates, API versions of alpha CRDs, and interface names can differ there, so each file tells you what to look up first (`kubectl get … --show-labels`, `kubectl api-resources`, the templates in `/course/<n>/`).
-- Questions 3, 9, 10 and 12 had no visible question number in the screenshots; I numbered them by position and by their `/course/<n>/` paths (see the note at the top of those files).
-- Questions 12 and 15 included diagrams; the original diagram images are embedded in those question files (copies in [`images/`](./images)).
+```
+questions/          one file per question (scenario + answer)
+images/             diagrams from the simulator (Q12, Q15)
+labs/               the labs: ./lab CLI, Terraform module, bootstrap, qNN/{setup,verify,solution}
+ci/gcp-oidc/        GCP side of CI: OIDC identity pool, CI service account, state bucket
+.github/workflows/  lab-up, lab-down, lab-reaper, labs-e2e, labs-lint, docs-check
+scripts/            build-all-in-one.py
+```
+
+Details on how the labs work, all `./lab` commands and the CI setup are in
+**[labs/README.md](labs/README.md)**.
+
+## CI/CD
+
+All workflows authenticate to GCP with **OIDC**. No credentials are stored in GitHub, and only
+this repository can assume the CI identity.
+
+| Workflow | Runs on | Cost |
+|---|---|---|
+| `labs-lint` | push/PR touching `labs/` | free – terraform fmt/validate, shellcheck |
+| `docs-check` | push/PR touching `questions/` | free – all-in-one file up to date |
+| `lab-up` / `lab-down` | manual | VMs while the lab exists |
+| `lab-reaper` | every 30 min | free unless something expired |
+| `labs-e2e` | manual (`gh workflow run labs-e2e -f questions="q05"`) | one VM at a time |
+
+Pushing docs never creates VMs.
+
+## Costs
+
+A lab node is a Hetzner `cx33` (4 vCPU / 8 GB, about €0.016 per hour). Most labs are one VM.
+Forgotten labs are destroyed by `lab-reaper`; `cd labs && ./lab status` lists anything running.
+
+## Notes
+
+- The labs reproduce the simulator as closely as possible, but the real exam clusters can differ
+  in labels (`app=…`), template names, alpha CRD versions and interface names. Each answer says
+  what to look up first (`kubectl get … --show-labels`, `kubectl api-resources`,
+  `/course/<n>/`).
+- Questions 3, 9, 10 and 12 had no visible number in the screenshots; they are numbered by
+  position and by their `/course/<n>/` paths (see the note at the top of those files).
+- The diagrams of Questions 12 and 15 are embedded in their question files (copies in
+  [`images/`](./images)).

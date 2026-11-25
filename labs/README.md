@@ -1,45 +1,93 @@
-# CKNE practice labs (Hetzner)
+# Labs – technical reference
 
-Every question of the simulator as a real, disposable Kubernetes environment:
-kubeadm + Cilium (kube-proxy replacement) on Hetzner Cloud VMs, with the same
-hostnames, namespaces, workloads, templates in `/course/<n>/` and traps as the
-question, plus a grader.
+Every simulator question as a disposable Kubernetes environment on Hetzner Cloud, with a grader
+and a readable reference solution. For a quick start see the [main README](../README.md).
 
-```
-./lab list              # all 20 questions
-./lab up q05            # ~3-8 min: VMs + cluster + question environment, then prints the task
-./lab ssh q05           # you are root on ckne8532 ('k' = kubectl, completion on)
-./lab verify q05        # grade your work (PASS/FAIL per requirement)
-./lab solve q05         # apply the reference solution (spoiler)
-./lab down q05          # destroy everything of that lab
-```
+## The `./lab` CLI
 
-`./lab ssh q13 terminal` opens Q13's "main terminal" (a VM outside the cluster),
-`./lab ssh q05 worker1` the second node. `./lab info q05` shows IPs and the ssh commands.
+Requirements: `terraform` ≥ 1.6, `jq`, `ssh`, `curl`, and `gcloud` (the Hetzner token is read from
+Secret Manager). Alternatively, set `HCLOUD_TOKEN`. The `hcloud` CLI is optional (used by
+`status`/`nuke`). The script runs with macOS bash 3.2.
 
-## How a lab is built
-
-| Piece | What it does |
+| Command | What it does |
 |---|---|
-| `qNN/main.tf` | Terraform root for the question (host name, number of nodes, extra IPs) |
-| `terraform/modules/lab` | Hetzner servers, private network `192.168.100.0/24`, firewall, SSH key, uploads the bundle |
-| `common/bootstrap.sh` | On every VM: private NIC renamed to `enp0s8`, containerd, kubeadm, Cilium (Helm), tools |
-| `qNN/cilium-values.yaml` | Question-specific Cilium values (Hubble UI, BGP, Istio prerequisites, ...) |
-| `qNN/setup.sh` + `qNN/files/` | Builds the question's starting state |
-| `qNN/verify.sh` | Grader. Streamed over SSH, **not** stored on the VM |
-| `qNN/solution.sh` | Readable reference solution. Also streamed, never stored on the VM |
+| `./lab list` | all questions with host, number of VMs, topic |
+| `./lab question q05` | print the task |
+| `./lab up q05` | create the VMs, wait for the environment, print task + ssh commands |
+| `./lab info q05` | IPs, ssh commands and expiry of a running lab |
+| `./lab ssh q05 [cp\|worker1\|terminal]` | interactive root shell (`./lab ssh q05 -- <cmd>` runs a command) |
+| `./lab verify q05` | run the grader |
+| `./lab solve q05` | apply the reference solution (asks first; `-y` skips the prompt) |
+| `./lab down q05` | destroy the lab |
+| `./lab test q05 [q06 … \| all] [--keep]` | up → grader must **FAIL** → solution → grader must **PASS** → down |
+| `./lab status` | all running lab servers in the Hetzner project |
+| `./lab nuke` | delete every resource labelled `ckne-lab` (asks first) |
 
-Pinned versions are in `common/versions.env` (Kubernetes 1.37, Cilium 1.20, Istio 1.32,
-Envoy Gateway 1.10, Gateway API 1.7, Inference Extension 1.5, MetalLB 0.16).
+Environment variables:
 
-## Testing the labs
+| Variable | Effect |
+|---|---|
+| `HCLOUD_TOKEN` | Hetzner API token (otherwise read from GCP) |
+| `CKNE_GCP_PROJECT` / `CKNE_GCP_SECRET` | where the token lives (default `didiberman` / `hetzner_key`) |
+| `CKNE_STATE_BUCKET` | keep Terraform state in this GCS bucket (needed to share labs with GitHub Actions) |
+| `CKNE_GITHUB_USER` | install that GitHub user's public SSH keys (`github.com/<user>.keys`) |
+| `CKNE_SSH_PUBLIC_KEYS` | install these public keys (one per line) |
+| `CKNE_TTL_HOURS` | label the lab so `lab-reaper` destroys it after N hours |
+| `CKNE_EXTRA_CIDRS` | extra source ranges for SSH/NodePorts (your current IP is always added) |
+| `CKNE_LOCATIONS` | Hetzner locations to try (default `hel1 fsn1 nbg1`) |
+| `CKNE_SERVER_TYPES` | server types to try (default `cx33 cx43 cpx32 ccx13`) |
 
-`./lab test q05` = up → verify must **FAIL** → solution → verify must **PASS** → down.
-Logs go to `labs/.results/`. Run them one at a time (Hetzner account limits).
+## What a lab looks like
 
-### Last full test (2026-11-25, Kubernetes 1.37.2 / Cilium 1.20.3)
+```
+                 Hetzner private network 192.168.100.0/24 (interface enp0s8 on every VM)
+  ┌───────────────────────┐   ┌──────────────────────────┐   ┌────────────────────┐
+  │ <host>  .31           │   │ <host>-node1  .32        │   │ terminal  .10      │
+  │ control plane + work  │   │ worker (Q05, Q13)        │   │ outside the cluster│
+  │ kubeadm, Cilium, tools│   │                          │   │ (Q13 only)         │
+  └───────────────────────┘   └──────────────────────────┘   └────────────────────┘
+```
 
-Grader score before the solution → after the solution (every lab must fail first, then pass):
+- Hostnames match the simulator (`ckne8532`, `ckne8532-node1`, …), and `/etc/hosts` resolves them.
+  From the control plane, `ssh ckne8532-node1` / `ssh terminal` work.
+- Kubernetes 1.37 (kubeadm, containerd 2, no kube-proxy) with Cilium 1.20 (kube-proxy
+  replacement, VXLAN, BPF masquerading, Pod CIDR `10.244.0.0/16`, Service CIDR `10.96.0.0/12`),
+  installed with Helm (release `cilium`, repo `cilium` already added).
+- Tools: `kubectl` (alias `k`, completion), `helm`, `cilium`, `hubble`, `tcpdump`, `tshark`, `dig`,
+  `jq`, `crictl`, plus per question `istioctl`, `grpcurl`, `podman`.
+- Firewall: SSH and NodePorts `30000-32767` only from your IP (plus `CKNE_EXTRA_CIDRS`).
+  Prometheus (Q06, `:30006`) and Hubble UI (Q14, `:30014`) open in your browser at
+  `http://<cp-ip>:<port>`.
+
+Pinned versions are in [`common/versions.env`](common/versions.env).
+
+## How it is built
+
+| Piece | Role |
+|---|---|
+| `qNN/main.tf` | Terraform root of a question: hostname, workers, terminal, alias IPs |
+| `terraform/modules/lab` | servers, private network, firewall, generated SSH key; uploads `common/` + the question's `setup.sh`, `cilium-values.yaml`, `files/` |
+| `common/bootstrap.sh` | runs on every VM as `ckne-bootstrap.service`: configures the private NIC as `enp0s8` from the Hetzner metadata service, packages, kubeadm init/join, Cilium, then the question's `setup.sh` |
+| `common/cilium-values.yaml` + `qNN/cilium-values.yaml` | base + question-specific Cilium Helm values (Hubble relay/UI, BGP, Istio prerequisites) |
+| `qNN/setup.sh`, `qNN/files/` | the question's starting state: namespaces, workloads, templates in `/course/<n>/`, baselines for "don't change X" checks |
+| `qNN/verify.sh` + `common/verify-lib.sh` | grader: one check per requirement, plus least-privilege and "nothing else changed" checks |
+| `qNN/solution.sh` | reference solution written like an exam walkthrough |
+
+`verify.sh` and `solution.sh` are **not** uploaded with the lab. `./lab verify` / `solve`
+copy them to a temporary file on the node, run them and delete them. So the answers can't be read
+on the VM.
+
+Progress and logs on a VM: `/var/lib/ckne/status` (`running:<stage>` / `ready` / `failed:<stage>`)
+and `/var/log/ckne-bootstrap.log`.
+
+## Testing
+
+`./lab test <q>` checks a lab works: the grader must fail on the fresh environment and pass after
+the reference solution. Run labs **one at a time** (cost, and Hetzner account limits). In CI this is
+the manual `labs-e2e` workflow.
+
+Last full run (2026-11-25, Kubernetes 1.37.2, Cilium 1.20.3). Grader score before → after the
+solution:
 
 | Lab | Before | After | | Lab | Before | After |
 |---|---|---|---|---|---|---|
@@ -54,60 +102,69 @@ Grader score before the solution → after the solution (every lab must fail fir
 | q09 | 6/14 | 14/14 | | q19 | 4/12 | 12/12 |
 | q10 | 1/6 | 6/6 | | q20 | 4/10 | 10/10 |
 
-Q14's grader also rejects the "deny-only policy" mistake (it sees DNS and other traffic AUDITed).
+The graders also catch typical wrong answers, e.g. Q14 rejects deny-only policies because it sees
+DNS AUDITed, and Q08 rejects a policy that also selects `app=exiter` Pods in other namespaces.
 
-## GitHub Actions: up to 3 labs on demand
+## GitHub Actions
 
-Workflows (all authenticate to GCP with **OIDC**, no stored credentials):
-
-| Workflow | Trigger | What |
+| Workflow | Trigger | What it does |
 |---|---|---|
-| `lab-up` | manual: questions (max 3), ttl_hours, my_ip | creates the labs; the run summary shows `ssh root@<ip>` and the task. Your GitHub account's public SSH keys are installed. |
-| `lab-down` | manual: questions or `all` | destroys labs |
-| `lab-reaper` | every 30 min | destroys labs older than their `ttl_hours` |
-| `labs-e2e` | manual, or push to `main` touching a lab | `./lab test` for the affected labs, one at a time |
-| `labs-lint` | push / PR touching `labs/` | terraform fmt/validate, shellcheck |
+| `lab-up` | manual: `questions` (1–3), `ttl_hours`, `my_ip` | refuses if more than 3 labs would run; creates each lab in parallel with remote state; installs your GitHub keys + `CKNE_SSH_PUBLIC_KEYS`; run summary = ssh commands + task |
+| `lab-down` | manual: `questions` or `all` | `terraform destroy`, then deletes any leftovers by label |
+| `lab-reaper` | every 30 min | destroys labs whose `ckne-expires` label is in the past |
+| `labs-e2e` | manual: `questions` | `./lab test` one lab at a time (2 h TTL in case the runner dies) |
+| `labs-lint` | push/PR touching `labs/**` | terraform fmt + validate for every lab, shellcheck, bash syntax |
+| `docs-check` | push/PR touching `questions/**` | `ALL-QUESTIONS-AND-ANSWERS.md` matches the question files |
 
-Doc-only changes (`*.md`, `questions/`) never trigger lab runs.
+Pushing documentation never creates VMs.
 
-Terraform state of CI-created labs lives in GCS, so you can keep working on them from
-your laptop:
+### GCP / GitHub setup (done once)
 
+[`../ci/gcp-oidc`](../ci/gcp-oidc) creates, in project `didiberman`:
+
+- Workload Identity pool `github-ckne-prep`. Only `didiberman/ckne-prep` can exchange tokens.
+- Service account `ckne-labs-ci`, allowed to read the `hetzner_key` secret, use the state
+  bucket and bill API calls to the project. Nothing else.
+- Bucket `didiberman-ckne-labs-tfstate` (versioned, private). It holds lab state under
+  `ckne-labs/qNN` and this config's own state under `ci/gcp-oidc`.
+
+Repository variables used by the workflows:
+
+```bash
+gh variable set GCP_WIF_PROVIDER       --body "$(terraform -chdir=ci/gcp-oidc output -raw workload_identity_provider)"
+gh variable set GCP_CI_SERVICE_ACCOUNT --body "$(terraform -chdir=ci/gcp-oidc output -raw service_account)"
+gh variable set CKNE_STATE_BUCKET      --body "$(terraform -chdir=ci/gcp-oidc output -raw state_bucket)"
+gh variable set CKNE_SSH_PUBLIC_KEYS   --body "$(cat ~/.ssh/id_rsa.pub)"
 ```
-export CKNE_STATE_BUCKET=didiberman-ckne-labs-tfstate
-./lab ssh q05      # key comes from the remote state
-./lab verify q05
-./lab down q05
-```
 
-### One-time setup
+## Changing or adding a lab
 
-```
-cd ci/gcp-oidc
-terraform init && terraform apply          # WIF pool + provider, CI service account, state bucket
-gh variable set GCP_WIF_PROVIDER       --body "$(terraform output -raw workload_identity_provider)"
-gh variable set GCP_CI_SERVICE_ACCOUNT --body "$(terraform output -raw service_account)"
-gh variable set CKNE_STATE_BUCKET      --body "$(terraform output -raw state_bucket)"
-gh variable set CKNE_SSH_PUBLIC_KEYS   --body "$(cat ~/.ssh/id_rsa.pub)"   # if your GitHub account has no SSH keys
-```
+1. Edit `qNN/setup.sh` (environment), `qNN/verify.sh` (one `check` per requirement) and
+   `qNN/solution.sh`. Add `qNN/cilium-values.yaml` for Cilium settings, and `qNN/files/` for files
+   the setup copies to `/course/<n>/`.
+2. `./lab test qNN` locally, or `gh workflow run labs-e2e -f questions=qNN`.
+3. A new question also needs `qNN/main.tf` (copy one and change `question`/`hostname`) and a
+   line in `labs.tsv`.
 
-The CI identity can only read the `hetzner_key` secret and read/write the state bucket,
-and only workflows of `didiberman/ckne-prep` can assume it.
+## Troubleshooting
 
-## Costs and limits
-
-- A node is a `cx33` (4 vCPU / 8 GB, ~€0.016/h). When Hetzner is out of capacity the
-  script falls back to `cx43`, `cpx32` or `ccx13` and other EU locations.
-- Most labs are 1 VM. Q05 is 2 VMs and Q13 is 3. Three labs at once need the project's
-  *Primary IP* and *shared vCPU* limits above the defaults. Raise them in the Hetzner console
-  if `lab-up` reports `resource_limit_exceeded`.
-- Forgotten labs: `./lab status` lists them, `./lab nuke` deletes everything labelled `ckne-lab`.
+| Symptom | Fix |
+|---|---|
+| `cx33 not available in …` | normal – the CLI tries the other locations and server types automatically |
+| `resource_limit_exceeded` (Primary IP / shared vCPU) | too many servers at once – destroy a lab, or raise the limits in the Hetzner console |
+| `failed:<stage>` while waiting | `./lab ssh <q> -- tail -50 /var/log/ckne-bootstrap.log` |
+| `User project specified in the request is invalid` (GCS) | your gcloud ADC has another quota project. `./lab` sets `GOOGLE_CLOUD_QUOTA_PROJECT` when `CKNE_STATE_BUCKET` is set; for direct `terraform` use, export it yourself |
+| `Permission denied (publickey)` on `ssh root@<ip>` | your key isn't on GitHub or in `CKNE_SSH_PUBLIC_KEYS`, or the lab is older than the key – use `./lab ssh` |
+| lost track of labs | `./lab status`, then `./lab down <q>` or `./lab nuke` |
 
 ## Differences from the simulator
 
-- Hetzner private networks are routed (no L2). LoadBalancer IPs (MetalLB / Cilium LB-IPAM)
+- Hetzner private networks are routed (no layer 2). LoadBalancer IPs (MetalLB, Cilium LB-IPAM)
   are reachable from the nodes, not from your laptop.
-- Q12 uses Istio as the inference gateway and GIE v1.5.0. That's the last release that ships
-  `InferenceObjective` as `inference.networking.x-k8s.io/v1alpha2`, like the exam template.
-  Upstream has since moved it to `llm-d.ai`.
+- Q07: the classic `yages` gRPC echo image only exists as a Docker schema-1 manifest, which
+  containerd 2 no longer pulls. Setup converts it with `skopeo` and imports it.
+- Q12 uses Istio as the inference gateway and GIE v1.5.0. That's the last release with
+  `InferenceObjective` as `inference.networking.x-k8s.io/v1alpha2`, like the exam template;
+  upstream has since moved it to `llm-d.ai`.
 - Q10 picks the receiver of the code at random on every `up`.
+- Q15's router is FRR in podman (netavark backend, so Cilium doesn't remove its network).
