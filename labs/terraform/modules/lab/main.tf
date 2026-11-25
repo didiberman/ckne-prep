@@ -37,17 +37,22 @@ locals {
     ip   = "192.168.100.${32 + i}"
   }]
 
-  # Everything the VM needs is uploaded as a tarball: common/ + this question's
-  # setup.sh, optional cilium-values.yaml and files/. verify.sh and solution.sh
-  # are deliberately NOT uploaded (they are streamed over SSH when you run them).
+  # Everything the VM needs is uploaded as a zip: common/ + this question's setup,
+  # files/, grader and reference solution, plus the question text (questions/qNN-*.md).
+  # The VM shows the task on login and keeps the spoilers in /root/ckne/.
   q_files = sort(concat(
-    tolist(fileset(local.q_dir, "{setup.sh,cilium-values.yaml}")),
+    tolist(fileset(local.q_dir, "{setup.sh,cilium-values.yaml,verify.sh,solution.sh}")),
     tolist(fileset(local.q_dir, "files/**")),
   ))
+  questions_dir = "${local.labs_dir}/../questions"
+  question_md   = one(fileset(local.questions_dir, "${var.question}-*.md"))
+
+  common_files = [for f in fileset(local.common_dir, "**") : f if !strcontains(f, "__pycache__")]
 
   content_hash = sha1(join("", concat(
-    [for f in fileset(local.common_dir, "**") : filesha1("${local.common_dir}/${f}")],
+    [for f in local.common_files : filesha1("${local.common_dir}/${f}")],
     [for f in local.q_files : filesha1("${local.q_dir}/${f}")],
+    [filesha1("${local.questions_dir}/${local.question_md}")],
   )))
 
   env_common = {
@@ -133,7 +138,7 @@ data "archive_file" "bundle" {
   output_path = "${local.q_dir}/.lab/bundle.zip"
 
   dynamic "source" {
-    for_each = fileset(local.common_dir, "**")
+    for_each = local.common_files
     content {
       content  = file("${local.common_dir}/${source.value}")
       filename = "common/${source.value}"
@@ -145,6 +150,10 @@ data "archive_file" "bundle" {
       content  = file("${local.q_dir}/${source.value}")
       filename = "q/${source.value}"
     }
+  }
+  source {
+    content  = file("${local.questions_dir}/${local.question_md}")
+    filename = "q/question.md"
   }
 }
 

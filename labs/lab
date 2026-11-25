@@ -239,7 +239,7 @@ cmd_ssh() {
   [[ $# -gt 0 && $1 != -- ]] && { n=$1; shift; }
   [[ ${1:-} == -- ]] && shift
   state_exists "$q" || die "$q is not running (./lab up $q)"
-  if [[ $# -gt 0 ]]; then rssh "$q" "$n" "$@"; else rssh "$q" "$n" -t 'bash -l'; fi
+  if [[ $# -gt 0 ]]; then rssh "$q" "$n" "$@"; else rssh "$q" "$n"; fi   # login shell -> shows the task (MOTD)
 }
 
 stream() { # q script

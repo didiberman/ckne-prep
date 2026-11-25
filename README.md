@@ -15,7 +15,7 @@ Prep material for the Cilium / Kubernetes networking exam, based on the 20 simul
    - `ttl_hours`: destroyed automatically after this (default 4)
    - `my_ip` *(optional)*: your IP/CIDR. SSH and NodePorts are then only reachable from it. If empty, SSH is open but key-only.
 2. When it's done (~3–8 min), the **run summary** shows `ssh root@<ip>` and the task.
-3. Work on it: `ssh root@<ip>`. You're root on the question's host (`k` = kubectl).
+3. Work on it: `ssh root@<ip>`. The login message shows the task, the files and the commands (see [On the lab VM](#on-the-lab-vm)).
 4. Finished? **Actions → `lab-down`** (questions or `all`). If you forget, `lab-reaper` destroys it after `ttl_hours`.
 
 At most 3 labs run at the same time.
@@ -41,6 +41,28 @@ Labs started in GitHub can be used from the laptop too, because their Terraform 
 export CKNE_STATE_BUCKET=didiberman-ckne-labs-tfstate
 ./lab info q05 && ./lab verify q05 && ./lab down q05
 ```
+
+## On the lab VM
+
+Logging in shows a colourful message with the task, where the files are, and the commands:
+
+| Command | What it does |
+|---|---|
+| `task` | show the task again (same as the login message) |
+| `check` | grade your work: PASS/FAIL per requirement |
+| `solution` | show the reference solution (asks first) |
+| `files` | list the task files |
+| `k` | kubectl, with completion |
+
+| Path | Content |
+|---|---|
+| `/course/<n>/` | task files: templates, and where your results go |
+| `/root/ckne/TASK.md` | the task |
+| `/root/ckne/solution.sh` | reference solution, runnable with `bash` (spoiler) |
+| `/root/ckne/answer.md` | worked answer with explanation and gotchas (spoiler) |
+| `/root/ckne/verify.sh` | the grader behind `check` |
+
+On Q05/Q13's worker and Q13's terminal, the message says which node to work on.
 
 ## SSH access
 

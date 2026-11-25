@@ -15,7 +15,7 @@ Secret Manager). Alternatively, set `HCLOUD_TOKEN`. The `hcloud` CLI is optional
 | `./lab question q05` | print the task |
 | `./lab up q05` | create the VMs, wait for the environment, print task + ssh commands |
 | `./lab info q05` | IPs, ssh commands and expiry of a running lab |
-| `./lab ssh q05 [cp\|worker1\|terminal]` | interactive root shell (`./lab ssh q05 -- <cmd>` runs a command) |
+| `./lab ssh q05 [cp\|worker1\|terminal]` | login shell with the task as login message (`./lab ssh q05 -- <cmd>` runs a command) |
 | `./lab verify q05` | run the grader |
 | `./lab solve q05` | apply the reference solution (asks first; `-y` skips the prompt) |
 | `./lab down q05` | destroy the lab |
@@ -53,6 +53,8 @@ Environment variables:
 - Kubernetes 1.37 (kubeadm, containerd 2, no kube-proxy) with Cilium 1.20 (kube-proxy
   replacement, VXLAN, BPF masquerading, Pod CIDR `10.244.0.0/16`, Service CIDR `10.96.0.0/12`),
   installed with Helm (release `cilium`, repo `cilium` already added).
+- Login message with the task; `task`, `check`, `solution`, `files` on every node (see the
+  [main README](../README.md#on-the-lab-vm)).
 - Tools: `kubectl` (alias `k`, completion), `helm`, `cilium`, `hubble`, `tcpdump`, `tshark`, `dig`,
   `jq`, `crictl`, plus per question `istioctl`, `grpcurl`, `podman`.
 - Firewall: SSH and NodePorts `30000-32767` only from your IP (plus `CKNE_EXTRA_CIDRS`).
@@ -72,10 +74,13 @@ Pinned versions are in [`common/versions.env`](common/versions.env).
 | `qNN/setup.sh`, `qNN/files/` | the question's starting state: namespaces, workloads, templates in `/course/<n>/`, baselines for "don't change X" checks |
 | `qNN/verify.sh` + `common/verify-lib.sh` | grader: one check per requirement, plus least-privilege and "nothing else changed" checks |
 | `qNN/solution.sh` | reference solution written like an exam walkthrough |
+| `common/ckne` | on-VM helper: colourful login message (task, files, commands), `task`, `check`, `solution`, `files` |
 
-`verify.sh` and `solution.sh` are **not** uploaded with the lab. `./lab verify` / `solve`
-copy them to a temporary file on the node, run them and delete them. So the answers can't be read
-on the VM.
+On the VM, the bootstrap's `motd` stage puts the task and the spoilers in `/root/ckne/`
+(`TASK.md`, `solution.sh`, `answer.md`, `verify.sh`) and installs [`common/ckne`](common/ckne).
+That provides the login message and the `task`, `check`, `solution` and `files` commands, and
+replaces Ubuntu's default login messages. `./lab verify` / `solve` still use the copies from your
+checkout, uploaded to a temporary file and run from there.
 
 Progress and logs on a VM: `/var/lib/ckne/status` (`running:<stage>` / `ready` / `failed:<stage>`)
 and `/var/log/ckne-bootstrap.log`.

@@ -101,6 +101,34 @@ if ! done_marker packages; then
     vim nano less bash-completion dnsutils netcat-openbsd tshark python3-yaml git
   mark packages
 fi
+# --------------------------------------------------------------------------
+stage motd
+if ! done_marker motd; then
+  # /root/ckne: the task, the spoilers, the grader - shown on login by the MOTD
+  install -d -m 0700 /root/ckne
+  python3 - "$CKNE/q/question.md" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+open("/root/ckne/TASK.md", "w").write(src.split("\n## Answer")[0].rstrip() + "\n")
+open("/root/ckne/answer.md", "w").write(src)
+PY
+  [[ -f "$CKNE/q/solution.sh" ]] && install -m 0755 "$CKNE/q/solution.sh" /root/ckne/solution.sh
+  [[ -f "$CKNE/q/verify.sh" ]] && install -m 0644 "$CKNE/q/verify.sh" /root/ckne/verify.sh
+  install -m 0755 "$CKNE/common/ckne" /usr/local/bin/ckne
+  for cmd in task motd check solution files; do ln -sf ckne "/usr/local/bin/$cmd"; done
+
+  # replace Ubuntu's default login messages with the lab's
+  chmod -x /etc/update-motd.d/* 2>/dev/null || true
+  printf '#!/bin/sh\nCKNE_COLOR=1 COLUMNS=110 /usr/local/bin/ckne motd\n' > /etc/update-motd.d/01-ckne
+  chmod 0755 /etc/update-motd.d/01-ckne
+  : > /etc/motd
+
+  # every node can ssh to the others with the lab key (e.g. terminal -> control plane)
+  install -d -m 0700 /root/.ssh
+  install -m 0600 /etc/ckne/id_ed25519 /root/.ssh/id_ed25519
+  printf 'Host *\n  StrictHostKeyChecking accept-new\n  UserKnownHostsFile /root/.ssh/known_hosts\n' > /root/.ssh/config
+  mark motd
+fi
 [[ "$ROLE" == terminal ]] && { mark all; echo ready > "$STATE/status"; log "terminal ready"; exit 0; }
 
 # --------------------------------------------------------------------------

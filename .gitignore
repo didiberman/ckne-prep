@@ -10,3 +10,5 @@ labs/q*/.lab/
 labs/.results/
 .terraform.lock.hcl
 labs/q*/backend_override.tf
+__pycache__/
+*.pyc

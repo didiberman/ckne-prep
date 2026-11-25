@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""ckne - the lab helper on every lab VM.
+
+  task / ckne         show the task again (same as the login message)
+  check / ckne check  grade your work
+  solution            show the reference solution (spoiler)
+  files               list the task files in /course/<n>/
+"""
+import os, re, shutil, subprocess, sys, tempfile, textwrap
+
+HOME = os.environ.get("CKNE_HOME", "/root/ckne")
+TASK = os.path.join(HOME, "TASK.md")
+ANSWER = os.path.join(HOME, "answer.md")
+SOLUTION = os.path.join(HOME, "solution.sh")
+VERIFY = os.path.join(HOME, "verify.sh")
+VERIFY_LIB = os.environ.get("CKNE_VERIFY_LIB", "/opt/ckne/common/verify-lib.sh")
+REPO = "https://github.com/didiberman/ckne-prep/blob/main/"
+
+COLOR = sys.stdout.isatty() or os.environ.get("CKNE_COLOR") == "1"
+
+
+def c(code, s):
+    return "\033[%sm%s\033[0m" % (code, s) if COLOR else s
+
+
+B, DIM, RED, GRN, YEL, BLU, MAG, CYN = "1", "2", "31", "32", "33", "34", "35", "36"
+
+
+def env():
+    e = {}
+    try:
+        for line in open(os.environ.get("CKNE_ENV_FILE", "/etc/ckne/env")):
+            if "=" in line:
+                k, v = line.strip().split("=", 1)
+                e[k] = v.strip('"')
+    except OSError:
+        pass
+    return e
+
+
+E = env()
+LAB = E.get("LAB", "q00")
+NUM = int(LAB[1:] or 0)
+COURSE = "/course/%d" % NUM
+ROLE = E.get("ROLE", "cp")
+WIDTH = max(60, min(110, shutil.get_terminal_size((100, 24)).columns)) - 2
+
+
+def inline(text):
+    """markdown inline -> ANSI: `code`, **bold**, *Kind*"""
+    text = re.sub(r"`([^`]+)`", lambda m: c(CYN, m.group(1)), text)
+    text = re.sub(r"\*\*([^*]+)\*\*", lambda m: c(B, m.group(1)), text)
+    text = re.sub(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", lambda m: c(B, m.group(1)), text)
+    return text
+
+
+def wrap(text, indent="", sub=None):
+    """wrap plain markdown (spaces inside `code` kept together), then colourise"""
+    protected = re.sub(r"`[^`]+`", lambda m: m.group(0).replace(" ", "\x00"), text)
+    lines = textwrap.wrap(protected, WIDTH, initial_indent=indent,
+                          subsequent_indent=sub if sub is not None else indent,
+                          break_long_words=False, break_on_hyphens=False) or [indent]
+    return [inline(l.replace("\x00", " ")) for l in lines]
+
+
+def parse():
+    src = open(TASK).read()
+    title = re.search(r"^# (.+)$", src, re.M).group(1)
+    host = re.search(r"\*\*Host:\*\*\s*(.+)", src)
+    topics = re.search(r"\*\*Topics:\*\*\s*(.+)", src)
+    body = src.split("## Scenario (as given)", 1)[1] if "## Scenario (as given)" in src else src
+    return title, host.group(1) if host else "", topics.group(1) if topics else "", body.strip("\n")
+
+
+def render_body(body):
+    out, in_code = [], False
+    for raw in body.splitlines():
+        line = raw.rstrip()
+        if line.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            out.append("    " + c(GRN, "│ ") + c(GRN, line))
+            continue
+        if not line.strip():
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        m = re.match(r"^\s*!\[([^\]]*)\]\(([^)]+)\)", line)
+        if m:
+            out.append("  " + c(MAG, "▣ diagram: ") + m.group(1))
+            out.append("    " + c(DIM, REPO + os.path.normpath(os.path.join("questions", m.group(2)))))
+            continue
+        if line.startswith("#"):
+            out.append("  " + c(MAG + ";" + B, line.lstrip("# ").strip()))
+            continue
+        if line.startswith(">"):
+            t = line.lstrip("> ").strip()
+            if not t:
+                continue
+            t = t.replace("ℹ️", "").strip()
+            lines = wrap(t, "  ~ ", "    ")
+            lines[0] = lines[0].replace("  ~ ", "  " + c("1;33", "ℹ") + " ", 1)
+            out += lines
+            continue
+        m = re.match(r"^(\s*)(\d+\.|[-*])\s+(.*)$", line)
+        if m:
+            ind = "  " + m.group(1)
+            marker = m.group(2) if m.group(2)[0].isdigit() else "•"
+            first = ind + marker + " "
+            lines = wrap(m.group(3), first, " " * len(first))
+            lines[0] = lines[0].replace(marker, c(B + ";" + BLU, marker), 1)
+            out += lines
+            continue
+        out += wrap(line.strip(), "  ")
+    while out and out[-1] == "":
+        out.pop()
+    return out
+
+
+def rule(label, color):
+    label = " %s " % label
+    return c(color, "━━" + c(B, label) + c(color, "━" * max(4, WIDTH - len(label) - 2)))
+
+
+def banner():
+    title, host, topics, body = parse()
+    cp, ip = E.get("CP_NAME", "?"), E.get("CP_IP", "?")
+    me = E.get("NODE_NAME", cp)
+    out = [""]
+    top = "  CKNE LAB %s  " % LAB.upper()
+    out.append(c("1;97;45", top) + c("1;95", "  " + title))
+    nodes = "%s (%s)" % (cp, ip)
+    for i in range(1, int(E.get("WORKERS", "0") or 0) + 1):
+        nodes += " · %s-node%d (192.168.100.%d)" % (cp, i, 31 + i)
+    if E.get("TERMINAL") == "1":
+        nodes += " · terminal (192.168.100.10)"
+    out.append("  " + c(DIM, "nodes: ") + nodes)
+    if topics:
+        out.append("  " + c(DIM, "docs:  ") + topics)
+    if ROLE == "worker":
+        out += ["", "  " + c("1;33", "⚠ You are on worker %s." % me) + " The task is done on the control plane: " + c(CYN, "ssh " + cp)]
+    elif ROLE == "terminal":
+        out += ["", "  " + c("1;33", "⚠ This is the main terminal, outside the cluster.") + " Use it for tests from outside; work on " + c(CYN, "ssh " + cp)]
+    out += ["", rule("TASK", MAG)] + render_body(body)
+    out += ["", rule("FILES", BLU)]
+    files = [(COURSE + "/", "task files: templates, and where your results go")] if os.path.isdir(COURSE) else []
+    files += [
+        (TASK, "this task"),
+        (SOLUTION, "reference solution, runnable (spoiler!)"),
+        (ANSWER, "worked answer with explanation and gotchas (spoiler!)"),
+        (VERIFY, "the grader behind 'check'"),
+    ]
+    w = max(len(f) for f, _ in files)
+    for f, d in files:
+        out.append("  " + c(CYN, f.ljust(w)) + "  " + c(DIM, d))
+    out += ["", rule("COMMANDS", GRN)]
+    cmds = [("task", "show this again"), ("check", "grade your work (PASS/FAIL per requirement)"),
+            ("solution", "show the reference solution (asks first)"), ("files", "list the task files"),
+            ("k", "kubectl, with completion")]
+    if ROLE != "cp":
+        cmds = [x for x in cmds if x[0] not in ("check", "k")]
+    for name, d in cmds:
+        out.append("  " + c("1;32", name.ljust(9)) + " " + d)
+    out.append("")
+    return "\n".join(out)
+
+
+def check():
+    if ROLE != "cp":
+        sys.exit("check runs on the control plane: ssh %s" % E.get("CP_NAME", ""))
+    with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
+        f.write("CKNE_COLOR=%d\n" % (1 if COLOR else 0))
+        f.write(open(VERIFY_LIB).read() + "\n" + open(VERIFY).read())
+        path = f.name
+    try:
+        print(c(B, "%s verification" % LAB.upper()), flush=True)
+        rc = subprocess.call(["bash", path], stdin=subprocess.DEVNULL)
+    finally:
+        os.unlink(path)
+    sys.exit(rc)
+
+
+def solution():
+    print(c("1;33", "Spoiler!") + " The reference solution is " + c(CYN, SOLUTION) +
+          " (explanation: " + c(CYN, ANSWER) + ").")
+    if sys.stdin.isatty():
+        if input("Show it now? [y/N] ").strip().lower() not in ("y", "yes"):
+            return
+    for line in open(SOLUTION).read().splitlines():
+        if line.lstrip().startswith("#"):
+            print(c(DIM, line))
+        else:
+            print(c(GRN, line) if line.strip() else line)
+    print("\n" + c(DIM, "Apply it with: bash %s" % SOLUTION))
+
+
+def files():
+    if not os.path.isdir(COURSE):
+        print("This task has no files in %s." % COURSE)
+        return
+    print(c(B, COURSE + "/"))
+    for root, _, names in sorted(os.walk(COURSE)):
+        for n in sorted(names):
+            p = os.path.join(root, n)
+            print("  " + c(CYN, p) + c(DIM, "  (%d bytes)" % os.path.getsize(p)))
+
+
+def main():
+    cmd = os.path.basename(sys.argv[0])
+    if cmd == "ckne":
+        cmd = sys.argv[1] if len(sys.argv) > 1 else "task"
+    if cmd in ("task", "motd"):
+        print(banner())
+    elif cmd == "check":
+        check()
+    elif cmd == "solution":
+        solution()
+    elif cmd == "files":
+        files()
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main()
