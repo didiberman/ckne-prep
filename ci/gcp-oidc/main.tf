@@ -90,6 +90,13 @@ resource "google_secret_manager_secret_iam_member" "hetzner" {
   member    = "serviceAccount:${google_service_account.ci.email}"
 }
 
+# needed when the client bills API calls to this project (GOOGLE_CLOUD_QUOTA_PROJECT)
+resource "google_project_iam_member" "ci_usage" {
+  project = var.project
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = "serviceAccount:${google_service_account.ci.email}"
+}
+
 # Terraform state of the labs, so a lab created in GitHub Actions can be used/destroyed from a laptop
 resource "google_storage_bucket" "state" {
   name                        = "${var.project}-ckne-labs-tfstate"
