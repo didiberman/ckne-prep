@@ -1,0 +1,6 @@
+table ip nat {
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		tcp dport FROM_PORT redirect to :TO_PORT
+	}
+}

@@ -1,0 +1,6 @@
+{
+  "model": "meta-llama/Llama-3.1-8B-Instruct",
+  "prompt": "Explain in one sentence what an InferencePool is.",
+  "max_tokens": 40,
+  "temperature": 0
+}

@@ -1,0 +1,8 @@
+hubble:
+  relay:
+    enabled: true
+  ui:
+    enabled: true
+    service:
+      type: NodePort
+      nodePort: 30014

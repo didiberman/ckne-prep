@@ -1,0 +1,17 @@
+apiVersion: cilium.io/v2
+kind: CiliumBGPClusterConfig
+metadata:
+  name: bgp-cluster
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/hostname: ___
+  bgpInstances:
+  - name: instance-___
+    localASN: ___
+    peers:
+    - name: router
+      peerAddress: ___
+      peerASN: ___
+      peerConfigRef:
+        name: ___

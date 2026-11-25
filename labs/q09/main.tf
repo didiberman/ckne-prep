@@ -1,0 +1,30 @@
+# Q09 - Cilium L7 (HTTP) egress policy
+# Usage: ../lab up q09   (or: terraform init && terraform apply)
+
+variable "location" {
+  type    = string
+  default = "hel1"
+}
+
+variable "server_type" {
+  type    = string
+  default = "cx33"
+}
+
+variable "allowed_cidrs" {
+  type    = list(string)
+  default = ["0.0.0.0/0", "::/0"]
+}
+
+module "lab" {
+  source        = "../terraform/modules/lab"
+  question      = "q09"
+  hostname      = "ckne1074"
+  location      = var.location
+  server_type   = var.server_type
+  allowed_cidrs = var.allowed_cidrs
+}
+
+output "lab" {
+  value = module.lab
+}

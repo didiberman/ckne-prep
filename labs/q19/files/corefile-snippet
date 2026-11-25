@@ -1,0 +1,5 @@
+# Plugins to add inside the ".:53 { ... }" server block of the CoreDNS Corefile
+# (ConfigMap coredns in Namespace kube-system). Replace the ___ placeholders.
+
+    log
+    rewrite name ___ ___

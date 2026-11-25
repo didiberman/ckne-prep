@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# CKNE practice labs on ephemeral Hetzner VMs.
+#
+#   ./lab list                     list all questions
+#   ./lab up q05                   create the VMs and build the question environment
+#   ./lab question q05             print the task
+#   ./lab ssh q05 [cp|worker1|terminal]
+#   ./lab verify q05               grade your work
+#   ./lab solve q05                apply the reference solution (spoiler)
+#   ./lab down q05                 destroy everything of that lab
+#   ./lab test q05 [q06 ...|all]   up -> verify must FAIL -> solve -> verify must PASS -> down
+#   ./lab status                   running lab servers
+#   ./lab nuke                     delete ALL lab resources in the Hetzner project
+#
+# Hetzner token: $HCLOUD_TOKEN, otherwise GCP Secret Manager
+# (secret $CKNE_GCP_SECRET in project $CKNE_GCP_PROJECT).
+set -Eeuo pipefail
+
+LABS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO_DIR=$(dirname "$LABS_DIR")
+CKNE_GCP_PROJECT=${CKNE_GCP_PROJECT:-didiberman}
+CKNE_GCP_SECRET=${CKNE_GCP_SECRET:-hetzner_key}
+CKNE_LOCATIONS=${CKNE_LOCATIONS:-"hel1 fsn1 nbg1"}
+CKNE_SERVER_TYPES=${CKNE_SERVER_TYPES:-"cx33 cx43 cpx32 ccx13"}
+export TF_PLUGIN_CACHE_DIR=${TF_PLUGIN_CACHE_DIR:-$HOME/.terraform.d/plugin-cache}
+export TF_IN_AUTOMATION=1
+
+if [[ -t 1 ]]; then B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'; else B="" G="" R="" Y="" N=""; fi
+say() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
+warn() { printf '%s!!%s %s\n' "$Y" "$N" "$*" >&2; }
+die() { printf '%sERROR:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+
+token() {
+  [[ -n "${HCLOUD_TOKEN:-}" ]] && return
+  command -v gcloud >/dev/null || die "set HCLOUD_TOKEN or install gcloud"
+  HCLOUD_TOKEN=$(gcloud secrets versions access latest --secret "$CKNE_GCP_SECRET" --project "$CKNE_GCP_PROJECT" 2>/dev/null) ||
+    die "could not read secret $CKNE_GCP_SECRET from GCP project $CKNE_GCP_PROJECT"
+  export HCLOUD_TOKEN
+}
+
+qid() {
+  local q=${1:-}
+  [[ -n "$q" ]] || die "missing question id (e.g. q05)"
+  q=$(tr '[:upper:]' '[:lower:]' <<<"$q"); q=${q#q}
+  [[ "$q" =~ ^[0-9]+$ ]] || die "bad question id $1"
+  q=$(printf 'q%02d' "$((10#$q))")
+  [[ -d "$LABS_DIR/$q" ]] || die "unknown question $1"
+  echo "$q"
+}
+
+tf() { local q=$1; shift; terraform -chdir="$LABS_DIR/$q" "$@"; }
+state_exists() { [[ -s "$LABS_DIR/$1/terraform.tfstate" ]] && tf "$1" state list 2>/dev/null | grep -q hcloud_server; }
+out() { tf "$1" output -json lab 2>/dev/null | jq -r "$2"; }
+key() { echo "$LABS_DIR/$1/.lab/id_ed25519"; }
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=15)
+
+node_ip() { # q node
+  case $2 in
+    cp | "") out "$1" .cp_ip ;;
+    terminal) out "$1" '.terminal_ip // empty' ;;
+    worker*) out "$1" "[.worker_ips[]][${2#worker} - 1] // empty" ;;
+    *) die "unknown node $2 (cp, worker1, terminal)" ;;
+  esac
+}
+nodes() { # all node names of a lab
+  echo cp
+  out "$1" '.worker_ips | keys | to_entries[] | "worker\(.key + 1)"'
+  [[ -n $(out "$1" '.terminal_ip // empty') ]] && echo terminal
+  return 0
+}
+rssh() { local q=$1 n=$2; shift 2; ssh -i "$(key "$q")" "${SSH_OPTS[@]}" "root@$(node_ip "$q" "$n")" "$@"; }
+
+my_cidr() {
+  local ip
+  ip=$(curl -s -4 -m 5 https://api.ipify.org || true)
+  if [[ "$ip" =~ ^[0-9.]+$ ]]; then echo "[\"$ip/32\"]"; else warn "could not detect your public IP - opening SSH/NodePorts to everyone"; echo '["0.0.0.0/0","::/0"]'; fi
+}
+
+cmd_list() {
+  printf '%s%-4s %-10s %-5s %s%s\n' "$B" ID HOST NODES TOPIC "$N"
+  while IFS=$'\t' read -r q host workers term title; do
+    local n=$((1 + workers))
+    [[ $term == 1 ]] && n="$n+t"
+    printf '%-4s %-10s %-5s %s\n' "$q" "$host" "$n" "$title"
+  done < "$LABS_DIR/labs.tsv"
+}
+
+cmd_question() {
+  local q f
+  q=$(qid "$1")
+  f=$(ls "$REPO_DIR"/questions/"$q"-*.md)
+  awk '/^# /{print; print ""} /^- \*\*Host/{print} /^## Scenario/{f=1; next} /^## Answer/{f=0} f' "$f"
+  echo
+  echo "Lab notes: you are root on the host above (./lab ssh $q). 'k' = kubectl."
+  [[ $q == q13 ]] && echo "The 'main terminal' outside the cluster is: ./lab ssh q13 terminal (or 'ssh terminal' from the node)."
+  return 0
+}
+
+wait_ready() {
+  local q=$1 n start status pending
+  start=$(date +%s)
+  say "waiting for $q to finish bootstrapping (usually 4-10 minutes)"
+  while :; do
+    pending=0
+    for n in $(nodes "$q"); do
+      status=$(rssh "$q" "$n" 'cat /var/lib/ckne/status 2>/dev/null' 2>/dev/null || echo "booting")
+      case $status in
+        ready) ;;
+        failed*)
+          warn "$n: $status - last log lines:"
+          rssh "$q" "$n" 'tail -40 /var/log/ckne-bootstrap.log' || true
+          die "bootstrap of $q failed on $n (log: ./lab ssh $q $n -- cat /var/log/ckne-bootstrap.log)"
+          ;;
+        *) pending=1; printf '\r   %-9s %-28s (%ds)' "$n" "$status" "$(($(date +%s) - start))" ;;
+      esac
+    done
+    ((pending == 0)) && break
+    (($(date +%s) - start > 2400)) && die "timed out waiting for $q"
+    sleep 10
+  done
+  printf '\r%s\n' "$(printf ' %.0s' {1..60})"
+  say "${G}$q is ready${N} ($(($(date +%s) - start))s)"
+}
+
+cmd_up() {
+  local q loc type ok=0 cidrs
+  q=$(qid "$1")
+  token
+  mkdir -p "$TF_PLUGIN_CACHE_DIR"
+  say "terraform init ($q)"
+  tf "$q" init -input=false -upgrade >/dev/null
+  cidrs=$(my_cidr)
+  for type in $CKNE_SERVER_TYPES; do
+    for loc in $CKNE_LOCATIONS; do
+      say "creating $q in $loc ($type)"
+      mkdir -p "$LABS_DIR/$q/.lab"
+      if tf "$q" apply -input=false -auto-approve -var "location=$loc" -var "server_type=$type" -var "allowed_cidrs=$cidrs" \
+        > "$LABS_DIR/$q/.lab/apply.log" 2>&1; then
+        ok=1; break 2
+      fi
+      if grep -qE 'resource_unavailable|unsupported location|server type .* (is )?not available' "$LABS_DIR/$q/.lab/apply.log"; then
+        warn "$type not available in $loc, trying the next option"
+        continue
+      fi
+      tail -30 "$LABS_DIR/$q/.lab/apply.log"
+      die "terraform apply failed (full log: labs/$q/.lab/apply.log)"
+    done
+  done
+  ((ok)) || die "no capacity for $CKNE_SERVER_TYPES in $CKNE_LOCATIONS"
+  wait_ready "$q"
+  echo
+  cmd_question "$q"
+  echo
+  say "connect: ./lab ssh $q    grade: ./lab verify $q    destroy: ./lab down $q"
+}
+
+cmd_ssh() {
+  local q n=cp
+  q=$(qid "$1"); shift
+  [[ $# -gt 0 && $1 != -- ]] && { n=$1; shift; }
+  [[ ${1:-} == -- ]] && shift
+  state_exists "$q" || die "$q is not running (./lab up $q)"
+  if [[ $# -gt 0 ]]; then rssh "$q" "$n" "$@"; else rssh "$q" "$n" -t 'bash -l'; fi
+}
+
+stream() { # q script
+  local q=$1
+  state_exists "$q" || die "$q is not running (./lab up $q)"
+  { echo "CKNE_COLOR=$([[ -t 1 ]] && echo 1 || echo 0)"; cat "$LABS_DIR/common/verify-lib.sh" "$2"; } |
+    rssh "$q" cp 'bash -s'
+}
+
+cmd_verify() {
+  local q
+  q=$(qid "$1")
+  printf '%s%s verification%s\n' "$B" "$(tr '[:lower:]' '[:upper:]' <<<"$q")" "$N"
+  stream "$q" "$LABS_DIR/$q/verify.sh"
+}
+
+cmd_solve() {
+  local q
+  q=$(qid "$1")
+  if [[ "${2:-}" != -y && -t 0 ]]; then
+    read -r -p "Apply the reference solution to $q (spoiler)? [y/N] " a
+    [[ $a == [yY]* ]] || exit 0
+  fi
+  state_exists "$q" || die "$q is not running"
+  rssh "$q" cp 'bash -s' < "$LABS_DIR/$q/solution.sh"
+}
+
+cmd_down() {
+  local q
+  q=$(qid "$1")
+  token
+  if [[ -d "$LABS_DIR/$q/.terraform" ]]; then
+    say "destroying $q"
+    tf "$q" destroy -input=false -auto-approve -var "allowed_cidrs=[\"0.0.0.0/0\"]" >/dev/null
+  fi
+  rm -rf "$LABS_DIR/$q/.lab"
+  say "$q destroyed"
+}
+
+cmd_test() {
+  local q a rc1 rc2 log keep=0
+  local -a results=() args=()
+  for a in "$@"; do [[ $a == --keep ]] && keep=1 || args+=("$a"); done
+  if [[ ${args[0]:-} == all ]]; then args=(); while read -r q _; do args+=("$q"); done < "$LABS_DIR/labs.tsv"; fi
+  mkdir -p "$LABS_DIR/.results"
+  for q in "${args[@]}"; do
+    q=$(qid "$q")
+    log="$LABS_DIR/.results/$q.log"
+    say "TEST $q (log: labs/.results/$q.log)"
+    {
+      echo "### $q $(date -u +%FT%TZ)"
+      cmd_up "$q"
+      echo "### verify before solution (must FAIL)"
+      set +e; cmd_verify "$q"; rc1=$?; set -e
+      echo "### solution"
+      cmd_solve "$q" -y
+      echo "### verify after solution (must PASS)"
+      set +e; cmd_verify "$q"; rc2=$?; set -e
+      echo "### result: before=$rc1 after=$rc2"
+    } 2>&1 | tee "$log" | grep -E '^(###|==>|  (PASS|FAIL)|RESULT|ERROR|!!)' || true
+    if grep -q '### result: before=1 after=0' "$log"; then
+      results+=("${G}PASS${N} $q"); echo "$q PASS" > "$LABS_DIR/.results/$q.status"
+    else
+      results+=("${R}FAIL${N} $q"); echo "$q FAIL" > "$LABS_DIR/.results/$q.status"
+    fi
+    ((keep)) || cmd_down "$q" >/dev/null 2>&1 || warn "could not destroy $q - run ./lab down $q"
+  done
+  echo; say "test summary"; printf '  %s\n' "${results[@]}"
+}
+
+cmd_status() {
+  token
+  hcloud server list -l ckne-lab -o columns=name,status,ipv4,location,age 2>/dev/null ||
+    curl -s -H "Authorization: Bearer $HCLOUD_TOKEN" "https://api.hetzner.cloud/v1/servers?label_selector=ckne-lab" |
+    jq -r '.servers[] | [.name, .status, .public_net.ipv4.ip, .datacenter.location.name, .created] | @tsv'
+}
+
+cmd_nuke() {
+  token
+  command -v hcloud >/dev/null || die "nuke needs the hcloud CLI"
+  hcloud server list -l ckne-lab -o noheader -o columns=name
+  read -r -p "Delete ALL servers/networks/firewalls/keys labelled ckne-lab? [y/N] " a
+  [[ $a == [yY]* ]] || exit 0
+  for kind in server firewall network ssh-key; do
+    for id in $(hcloud "$kind" list -l ckne-lab -o noheader -o columns=id); do hcloud "$kind" delete "$id" || true; done
+  done
+  rm -rf "$LABS_DIR"/q*/terraform.tfstate* "$LABS_DIR"/q*/.lab
+}
+
+case ${1:-help} in
+  list | ls) cmd_list ;;
+  question | q) cmd_question "${2:-}" ;;
+  up | create) cmd_up "${2:-}" ;;
+  wait) wait_ready "$(qid "${2:-}")" ;;
+  ssh) shift; cmd_ssh "$@" ;;
+  verify | check) cmd_verify "${2:-}" ;;
+  solve | solution) cmd_solve "${2:-}" "${3:-}" ;;
+  down | destroy) cmd_down "${2:-}" ;;
+  test) shift; cmd_test "$@" ;;
+  status) cmd_status ;;
+  nuke) cmd_nuke ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

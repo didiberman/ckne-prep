@@ -1,0 +1,20 @@
+apiVersion: cilium.io/v2
+kind: CiliumEgressGatewayPolicy
+metadata:
+  name: POLICY_NAME
+spec:
+  selectors:
+  - podSelector:
+      matchLabels:
+        LABEL_KEY: LABEL_VALUE
+        io.kubernetes.pod.namespace: NAMESPACE
+  destinationCIDRs:
+  - "0.0.0.0/0"
+  excludedCIDRs:
+  - "EXCLUDED_CIDR_1"
+  - "EXCLUDED_CIDR_2"
+  egressGateway:
+    nodeSelector:
+      matchLabels:
+        NODE_LABEL_KEY: "NODE_LABEL_VALUE"
+    egressIP: EGRESS_IP

@@ -1,0 +1,10 @@
+apiVersion: inference.networking.x-k8s.io/v1alpha2
+kind: InferenceObjective
+metadata:
+  name: OBJECTIVE_NAME
+  namespace: elbe
+spec:
+  priority: PRIORITY
+  poolRef:
+    group: inference.networking.k8s.io
+    name: POOL_NAME

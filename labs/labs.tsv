@@ -1,0 +1,20 @@
+q01	ckne1074	0	0	Cilium per-Service LB algorithm (Maglev)
+q02	ckne8532	0	0	NetworkPolicies in a locked-down namespace
+q03	ckne9348	0	0	Istio ambient, waypoint, AuthorizationPolicy
+q04	ckne2705	0	0	Service targetPort, scale, LoadBalancer w/o NodePort (MetalLB)
+q05	ckne8532	1	0	WireGuard transparent encryption + tcpdump
+q06	ckne5291	0	0	DaemonSet on host network (node-exporter) + Prometheus
+q07	ckne4619	0	0	Gateway API GRPCRoute
+q08	ckne2705	0	0	Cilium Egress Gateway
+q09	ckne1074	0	0	Cilium L7 (HTTP) egress policy
+q10	ckne9348	0	0	tcpdump a Pod, find receiver of a code
+q11	ckne1074	0	0	Native sidecar with conntrack + capabilities
+q12	ckne4619	0	0	Gateway API Inference Extension
+q13	ckne8532	1	1	externalTrafficPolicy Local + ClientIP affinity
+q14	ckne4619	0	0	Policy audit mode, deny policies, Hubble AUDIT
+q15	ckne5291	0	0	Cilium BGP Control Plane
+q16	ckne5291	0	0	NetworkPolicy for a team CoreDNS
+q17	ckne2705	0	0	initContainer with nftables redirect
+q18	ckne9348	0	0	Gateway API TLS termination + HTTP->HTTPS redirect
+q19	ckne8532	0	0	CoreDNS logging + rewrite
+q20	ckne5291	0	0	Service without selector + manual EndpointSlice

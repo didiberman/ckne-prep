@@ -1,0 +1,15 @@
+apiVersion: cilium.io/v2
+kind: CiliumBGPAdvertisement
+metadata:
+  name: lb-services
+  labels:
+    advertise: bgp
+spec:
+  advertisements:
+  - advertisementType: ___
+    service:
+      addresses:
+      - ___
+    selector:
+      matchLabels:
+        ___: ___

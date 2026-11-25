@@ -1,0 +1,21 @@
+kubeProxyReplacement: true
+k8sServiceHost: __CP_IP__
+k8sServicePort: 6443
+routingMode: tunnel
+tunnelProtocol: vxlan
+MTU: 1450
+devices:
+- eth0
+- enp0s8
+ipam:
+  mode: cluster-pool
+  operator:
+    clusterPoolIPv4PodCIDRList:
+    - 10.244.0.0/16
+    clusterPoolIPv4MaskSize: 24
+bpf:
+  masquerade: true
+operator:
+  replicas: 1
+hubble:
+  enabled: true

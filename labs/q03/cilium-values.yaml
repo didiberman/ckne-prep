@@ -1,0 +1,5 @@
+# Required by Istio ambient on Cilium (https://istio.io/latest/docs/ambient/install/platform-prerequisites/#cilium)
+cni:
+  exclusive: false
+socketLB:
+  hostNamespaceOnly: true

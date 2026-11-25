@@ -1,0 +1,10 @@
+# editor
+*.swp
+.DS_Store
+# terraform / lab runtime (state, generated ssh keys, bundles)
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+labs/q*/.lab/
+labs/.results/*.log

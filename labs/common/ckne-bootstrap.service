@@ -1,0 +1,14 @@
+[Unit]
+Description=CKNE lab bootstrap
+Wants=network-online.target
+After=network-online.target cloud-final.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /opt/ckne/common/bootstrap.sh
+TimeoutStartSec=0
+Environment=HOME=/root
+
+[Install]
+WantedBy=multi-user.target
