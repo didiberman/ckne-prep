@@ -6,6 +6,14 @@ source /opt/ckne/common/versions.env
 
 install_envoy_gateway
 install_grpcurl
+
+# The classic yages image only exists as a Docker schema-1 manifest, which containerd 2.x
+# refuses to pull. Convert it once with skopeo and import it into containerd.
+retry 5 10 apt-get install -yq skopeo
+retry 5 10 skopeo copy -q docker://quay.io/mhausenblas/yages:0.1.0 \
+  docker-archive:/tmp/yages.tar:quay.io/mhausenblas/yages:0.1.0
+ctr -n k8s.io images import /tmp/yages.tar
+rm -f /tmp/yages.tar
 lb_pool gateway-pool 192.168.100.240 192.168.100.250
 
 kapply <<YAML
@@ -45,6 +53,7 @@ spec:
       containers:
       - name: grpc-echo
         image: quay.io/mhausenblas/yages:0.1.0
+        imagePullPolicy: IfNotPresent   # pre-imported (schema-1 image, see above)
         ports: [{containerPort: 9000, name: grpc}]
 ---
 apiVersion: v1

@@ -33,7 +33,7 @@ kubectl -n thames scale deploy req-multiple --replicas=3
 
 ### 3. Convert the Service
 
-`allocateLoadBalancerNodePort: false` tells Kubernetes not to allocate NodePorts for a LoadBalancer Service (MetalLB doesn't need them).
+`allocateLoadBalancerNodePorts: false` tells Kubernetes not to allocate NodePorts for a LoadBalancer Service (MetalLB doesn't need them).
 
 ```bash
 kubectl -n thames get svc req-multiple -o yaml > svc.yaml
@@ -45,7 +45,7 @@ Edit to (keep the existing `port`; set `targetPort` to the real port; **remove a
 ```yaml
 spec:
   type: LoadBalancer
-  allocateLoadBalancerNodePort: false
+  allocateLoadBalancerNodePorts: false
   ports:
   - port: 80            # keep whatever it was
     protocol: TCP
@@ -73,4 +73,7 @@ curl http://<EXTERNAL-IP>:<port>
 ## Gotchas
 
 - The PORT(S) column must read `80/TCP`, **not** `80:31234/TCP`.
+- The field is **`allocateLoadBalancerNodePorts`** (plural). A misspelled field is silently dropped by `kubectl patch`/`apply` (only a warning) and you get a NodePort anyway.
+- If a NodePort was already allocated, setting the field to `false` does not remove it – also drop the `nodePort:` from the port (e.g. merge-patch the whole `ports:` list without it).
+- *(Tested on the lab: `labs/q04`.)*
 - Strip `resourceVersion`, `uid`, `status` etc. from the exported YAML if you `apply` after delete.

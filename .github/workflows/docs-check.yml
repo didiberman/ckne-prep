@@ -1,0 +1,21 @@
+name: docs-check
+
+# Cheap check (no VMs): the all-in-one file must match the per-question files.
+on:
+  pull_request:
+    paths: ["questions/**", "ALL-QUESTIONS-AND-ANSWERS.md", "scripts/build-all-in-one.py"]
+  push:
+    branches: [main]
+    paths: ["questions/**", "ALL-QUESTIONS-AND-ANSWERS.md", "scripts/build-all-in-one.py"]
+
+permissions:
+  contents: read
+
+jobs:
+  all-in-one:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/build-all-in-one.py
+      - name: ALL-QUESTIONS-AND-ANSWERS.md is up to date
+        run: git diff --exit-code ALL-QUESTIONS-AND-ANSWERS.md

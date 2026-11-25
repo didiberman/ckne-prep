@@ -65,3 +65,15 @@ variable "allowed_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0", "::/0"]
 }
+
+variable "extra_ssh_keys" {
+  description = "Additional public keys allowed to SSH as root on every node (e.g. your GitHub keys)."
+  type        = list(string)
+  default     = []
+}
+
+variable "expires_at" {
+  description = "Unix time after which the reaper workflow may destroy this lab (0 = never). Stored as a server label."
+  type        = number
+  default     = 0
+}

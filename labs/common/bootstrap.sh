@@ -23,6 +23,9 @@ export DEBIAN_FRONTEND=noninteractive
 export KUBECONFIG=/etc/kubernetes/admin.conf
 STAGE=init
 trap 'echo "failed:$STAGE" > "$STATE/status"; log "FAILED in stage $STAGE (line $LINENO)"' ERR
+# also catch explicit "exit 1" (does not fire ERR)
+# shellcheck disable=SC2154
+trap 'rc=$?; if ((rc != 0)) && ! grep -q "^failed" "$STATE/status" 2>/dev/null; then echo "failed:$STAGE" > "$STATE/status"; log "FAILED in stage $STAGE (exit $rc)"; fi' EXIT
 
 stage() { STAGE=$1; echo "running:$1" > "$STATE/status"; log "=== stage: $1"; }
 done_marker() { [[ -f "$STATE/done-$1" ]]; }
@@ -33,24 +36,39 @@ ARCH=$(dpkg --print-architecture) # amd64 | arm64
 # --------------------------------------------------------------------------
 stage network
 if ! done_marker network; then
-  # Rename the Hetzner private NIC (enp7s0) to enp0s8, like the simulator VMs.
-  echo "network: {config: disabled}" > /etc/cloud/cloud.cfg.d/99-ckne-disable-network-config.cfg
-  PRIV_IF=$(ip -o -4 addr show | awk -v ip="$NODE_IP" '$4 ~ "^"ip"/" {print $2}' | head -1)
-  [[ -n "$PRIV_IF" ]] || { log "no interface with $NODE_IP"; exit 1; }
-  if [[ "$PRIV_IF" != enp0s8 ]]; then
-    sed -i "s/\b$PRIV_IF\b/enp0s8/g" /etc/netplan/50-cloud-init.yaml
-  fi
-  if [[ -n "${ALIAS_IPS:-}" ]]; then
-    # secondary IPs (Hetzner alias IPs) present on enp0s8, e.g. Q8 egress IP
-    python3 - "$ALIAS_IPS" <<'PY'
+  # Configure the Hetzner private NIC ourselves as "enp0s8" (like the simulator VMs).
+  # The private network may be attached after cloud-init rendered netplan, so the
+  # MAC comes from the metadata service instead of the running config.
+  # cloud-init must not touch networking again: its udev hotplug hook re-renders netplan
+  # (and drops our config) whenever a NIC event fires, e.g. during the rename below.
+  printf 'network: {config: disabled}\nupdates: {network: {when: []}}\n' > /etc/cloud/cloud.cfg.d/99-ckne-disable-network-config.cfg
+  rm -f /etc/udev/rules.d/90-cloud-init-hook-hotplug.rules /usr/lib/udev/rules.d/90-cloud-init-hook-hotplug.rules
+  udevadm control --reload
+  md_mac() {
+    curl -fsS -m 3 http://169.254.169.254/hetzner/v1/metadata/private-networks |
+      python3 -c 'import sys, yaml; ip = sys.argv[1]; print(next(n["mac_address"] for n in yaml.safe_load(sys.stdin) or [] if n["ip"] == ip))' "$NODE_IP"
+  }
+  retry 60 5 md_mac >/dev/null || { log "private network $NODE_IP not in metadata"; exit 1; }
+  PRIV_MAC=$(md_mac)
+  retry 30 2 bash -c "grep -qil '$PRIV_MAC' /sys/class/net/*/address" || { log "no NIC with MAC $PRIV_MAC"; exit 1; }
+  PRIV_IF=$(basename "$(dirname "$(grep -il "$PRIV_MAC" /sys/class/net/*/address | head -1)")")
+  log "private NIC: $PRIV_IF ($PRIV_MAC) -> enp0s8"
+  python3 - "$PRIV_MAC" "${ALIAS_IPS:-}" <<'PY'
 import sys, yaml
+mac, aliases = sys.argv[1].lower(), sys.argv[2].split()
+# drop the private NIC from cloud-init's file ...
 p = "/etc/netplan/50-cloud-init.yaml"
 d = yaml.safe_load(open(p))
-eth = d["network"]["ethernets"]["enp0s8"]
-eth["addresses"] = sorted(set(eth.get("addresses", []) + [a + "/32" for a in sys.argv[1].split()]))
+eths = d["network"].setdefault("ethernets", {})
+for name in [n for n, e in eths.items() if str((e.get("match") or {}).get("macaddress", "")).lower() == mac]:
+    del eths[name]
 yaml.safe_dump(d, open(p, "w"), default_flow_style=False)
+# ... and define it in our own file
+eth = {"match": {"macaddress": mac}, "set-name": "enp0s8", "dhcp4": True}
+if aliases:  # secondary IPs (Hetzner alias IPs), e.g. the Q8 egress IP
+    eth["addresses"] = [a + "/32" for a in aliases]
+yaml.safe_dump({"network": {"version": 2, "ethernets": {"enp0s8": eth}}}, open("/etc/netplan/60-ckne.yaml", "w"), default_flow_style=False)
 PY
-  fi
   chmod 600 /etc/netplan/*.yaml
   netplan generate
   if [[ "$PRIV_IF" != enp0s8 ]]; then
@@ -59,7 +77,9 @@ PY
     udevadm settle
   fi
   netplan apply
-  retry 30 2 bash -c "ip -4 addr show enp0s8 | grep -q '$NODE_IP/'"
+  retry 60 2 bash -c "ip -4 addr show enp0s8 | grep -q '$NODE_IP/'" || { log "enp0s8 did not get $NODE_IP"; exit 1; }
+  for a in ${ALIAS_IPS:-}; do ip -4 addr show enp0s8 | grep -q "$a/" || { log "alias $a missing"; exit 1; }; done
+  ip -br addr show enp0s8
 
   hostnamectl set-hostname "$NODE_NAME"
   sed -i '/# ckne-lab$/d' /etc/hosts
@@ -125,7 +145,7 @@ EOF
   retry 10 10 apt-get update -q
   KPKG=$(apt-cache madison kubeadm | awk -v v="$K8S_VERSION" '$3 ~ "^"v"-" {print $3; exit}')
   [[ -n "$KPKG" ]] || { log "kubeadm $K8S_VERSION not found in apt"; exit 1; }
-  retry 5 10 apt-get install -yq containerd.io "kubeadm=$KPKG" "kubelet=$KPKG" "kubectl=$KPKG"
+  retry 5 10 apt-get install -yq containerd.io cri-tools "kubeadm=$KPKG" "kubelet=$KPKG" "kubectl=$KPKG"
   apt-mark hold kubeadm kubelet kubectl containerd.io
 
   containerd config default > /etc/containerd/config.toml

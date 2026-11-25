@@ -59,3 +59,6 @@ sudo tcpdump -nn -r /course/5/encrypted.pcap | head
 
 - Without `--reuse-values` you would wipe the existing Helm values.
 - Capture on the **physical NIC**, not `cilium_wg0`/`any` – on `cilium_wg0` you'd see the *decrypted* traffic.
+- `cilium-dbg encrypt status` prints `Encryption: Wireguard`, `Interface: cilium_wg0`, `Number of peers: 1`.
+- `cilium upgrade` without `--version` uses the CLI's default chart version – keep the CLI and the installed version in sync.
+- *(Tested on the lab: `labs/q05`.)*

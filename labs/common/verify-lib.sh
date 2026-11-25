@@ -19,7 +19,9 @@ section() { printf '\n%s== %s ==%s\n' "$B" "$*" "$N"; }
 # check "<description>" '<bash code>'   -> PASS if the code exits 0
 check() {
   local desc=$1 code=$2 out rc
-  out=$(bash -o pipefail -c "$(declare -f); $code" 2>&1)
+  # subshell: sees the verify script's functions AND variables and cannot exit the grader.
+  # No pipefail: "big-output | grep -q" would otherwise fail on SIGPIPE.
+  out=$( (set +eu +o pipefail; eval "$code") 2>&1)
   rc=$?
   if ((rc == 0)); then
     CKNE_PASS=$((CKNE_PASS + 1))

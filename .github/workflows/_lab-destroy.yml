@@ -1,0 +1,50 @@
+name: _lab-destroy
+
+# Reusable: terraform destroy for a list of labs (remote state in GCS).
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  destroy:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        question: ${{ fromJson(inputs.matrix) }}
+    env:
+      CKNE_STATE_BUCKET: ${{ vars.CKNE_STATE_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.13.4
+          terraform_wrapper: false
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Hetzner token
+        run: |
+          t=$(gcloud secrets versions access latest --secret hetzner_key --project didiberman)
+          echo "::add-mask::$t"; echo "HCLOUD_TOKEN=$t" >> "$GITHUB_ENV"
+      - name: Destroy ${{ matrix.question }}
+        run: ./labs/lab down ${{ matrix.question }}
+      - name: Fallback - delete by label if no state was found
+        if: always()
+        run: |
+          q=${{ matrix.question }}
+          for kind in servers firewalls networks ssh_keys; do
+            for id in $(curl -fsS -H "Authorization: Bearer $HCLOUD_TOKEN" "https://api.hetzner.cloud/v1/$kind?label_selector=ckne-lab=$q" | jq -r ".${kind}[].id"); do
+              echo "deleting leftover $kind/$id"
+              curl -fsS -X DELETE -H "Authorization: Bearer $HCLOUD_TOKEN" "https://api.hetzner.cloud/v1/$kind/$id" >/dev/null || true
+            done
+          done

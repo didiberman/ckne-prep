@@ -5,9 +5,9 @@ set -e
 
 # Step 1 - Enable the feature in cilium-config
 #   (in the exam: kubectl -n kube-system edit cm cilium-config
-#    and add:  enable-ipv4-egress-gateway: "true")
+#    and add:  enable-egress-gateway: "true")
 kubectl -n kube-system patch cm cilium-config --type=merge \
-  -p '{"data":{"enable-ipv4-egress-gateway":"true"}}'
+  -p '{"data":{"enable-egress-gateway":"true"}}'
 
 # The ConfigMap is only read at start -> restart operator and agents
 kubectl -n kube-system rollout restart deploy/cilium-operator

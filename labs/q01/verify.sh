@@ -27,7 +27,7 @@ maglev_programmed() {
   local p ids tables id
   for p in $(kubectl -n kube-system get pods -l k8s-app=cilium -o name); do
     ids=$(kubectl -n kube-system exec "$p" -c cilium-agent -- cilium-dbg service list -o json |
-      jq -r '.[] | select(.spec.flags.name == "backend-svc" and .spec.flags.namespace == "rhine") | .spec.id')
+      jq -r '.[] | select(.spec.flags.name == "backend-svc" and .spec.flags.namespace == "rhine" and .spec.flags.type == "ClusterIP") | .spec.id')
     [[ -n "$ids" ]] || { echo "$p: backend-svc not in service list"; return 1; }
     tables=$(kubectl -n kube-system exec "$p" -c cilium-agent -- cilium-dbg bpf lb maglev list | awk '{print $1}')
     for id in $ids; do

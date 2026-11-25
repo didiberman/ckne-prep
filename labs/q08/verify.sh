@@ -5,7 +5,7 @@ pol() { kubectl get ciliumegressgatewaypolicy snake-egress -o json; }
 egress_list() { kubectl -n kube-system exec "$AGENT" -c cilium-agent -- cilium-dbg bpf egress list 2>&1; }
 ips() { kubectl -n "$1" get pods -l "app=$2" -o jsonpath='{.items[*].status.podIP}'; }
 
-feature_on() { [[ $(kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.enable-ipv4-egress-gateway}') == true ]]; }
+feature_on() { [[ $(kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.enable-egress-gateway}') == true ]]; }
 agents_restarted() {
   # agents must have (re)started after the ConfigMap change -> the egress map is populated at all
   egress_list | tee /dev/stderr | grep -q '192.168.100.155'
@@ -46,7 +46,7 @@ map_excludes() {
 }
 
 section "1. Egress gateway feature"
-check "cilium-config: enable-ipv4-egress-gateway=true" feature_on
+check "cilium-config: enable-egress-gateway=true" feature_on
 check "Cilium agents running with the feature (egress map populated)" agents_restarted
 check "Cilium agents and operator Ready" 'kubectl -n kube-system rollout status ds/cilium --timeout=30s && kubectl -n kube-system rollout status deploy/cilium-operator --timeout=30s'
 section "2. CiliumEgressGatewayPolicy snake-egress"

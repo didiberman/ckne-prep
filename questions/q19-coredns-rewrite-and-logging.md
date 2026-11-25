@@ -56,8 +56,8 @@ kubectl -n kube-system rollout status deploy coredns
 
 ```bash
 kubectl -n indus exec deploy/dashboard -- nslookup legacy-api.indus      # or wait for dashboard's own calls
-kubectl -n kube-system logs -l k8s-app=kube-dns --tail=-1 \
-  | grep -E 'legacy-api|api\.indus' > /course/19/coredns.log
+kubectl -n kube-system logs -l k8s-app=kube-dns --tail=-1 --prefix=false \
+  | grep -F ' IN legacy-api.indus.svc.cluster.local. ' > /course/19/coredns.log
 cat /course/19/coredns.log
 ```
 
@@ -72,6 +72,8 @@ cat /course/19/coredns.log                                              # lines 
 ## Gotchas
 
 - The pod resolves `legacy-api.indus` through its search path → the actual query name is `legacy-api.indus.svc.cluster.local`.
-- `rewrite` must sit **before** `kubernetes` in the server block.
+- Plugin order in the Corefile doesn't matter (CoreDNS runs plugins in its compiled-in order) - putting `log`/`rewrite` right after `errors` is just tidy.
 - Keep the rest of the Corefile untouched; restart (or wait for `reload`) after editing.
-- Only keep relevant log lines in `coredns.log` (the rewritten queries).
+- Only keep relevant log lines in `coredns.log` (the rewritten queries). A plain `grep legacy-api` also catches the search-path lookups (`legacy-api.indus.indus.svc.cluster.local.`, `legacy-api.indus.cluster.local.`, … → NXDOMAIN) - match the exact name `legacy-api.indus.svc.cluster.local.`.
+- A log line looks like: `[INFO] 10.244.0.214:48677 - 31597 "A IN legacy-api.indus.svc.cluster.local. udp 63 false 1232" NOERROR qr,aa,rd 145 0.0002s`
+- *(Tested on the lab: `labs/q19`.)*

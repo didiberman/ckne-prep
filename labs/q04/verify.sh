@@ -31,7 +31,7 @@ check "Deployment req-multiple has 3 ready replicas" '[[ $(kubectl -n thames get
 check "Service has 3 ready endpoints" all_endpoints
 section "3. LoadBalancer without NodePort"
 check "Service type is LoadBalancer" '[[ $(svc | jq -r .spec.type) == LoadBalancer ]]'
-check "allocateLoadBalancerNodePort is false" '[[ $(svc | jq -r .spec.allocateLoadBalancerNodePort) == false ]]'
+check "allocateLoadBalancerNodePorts is false" '[[ $(svc | jq -r .spec.allocateLoadBalancerNodePorts) == false ]]'
 check "no NodePort assigned on any port" no_nodeport
 section "4. Reachable via LoadBalancer IP"
 check "MetalLB assigned an IP from its pool" lb_from_metallb

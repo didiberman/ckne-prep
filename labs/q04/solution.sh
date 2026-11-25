@@ -11,12 +11,12 @@ kubectl -n thames get svc req-multiple -o jsonpath='{.spec.ports}'; echo      # 
 kubectl -n thames scale deploy req-multiple --replicas=3
 
 # Step 3 - Fix targetPort and turn the Service into a LoadBalancer without NodePorts.
-#   allocateLoadBalancerNodePort: false = "don't allocate NodePorts" (MetalLB doesn't need them)
+#   allocateLoadBalancerNodePorts: false = "don't allocate NodePorts" (MetalLB doesn't need them)
 #   (in the exam: kubectl -n thames edit svc req-multiple)
 kubectl -n thames patch svc req-multiple --type=merge -p '
 spec:
   type: LoadBalancer
-  allocateLoadBalancerNodePort: false
+  allocateLoadBalancerNodePorts: false
   ports:
   - port: 80
     protocol: TCP

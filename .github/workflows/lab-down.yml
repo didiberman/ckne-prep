@@ -1,0 +1,44 @@
+name: lab-down
+
+on:
+  workflow_dispatch:
+    inputs:
+      questions:
+        description: "Questions to destroy (e.g. 'q05 q12') or 'all'"
+        required: true
+        default: "all"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - id: pick
+        env:
+          QUESTIONS: ${{ github.event.inputs.questions }}
+        run: |
+          if [ "$QUESTIONS" = "all" ]; then
+            t=$(gcloud secrets versions access latest --secret hetzner_key --project didiberman); echo "::add-mask::$t"
+            want=$(curl -fsS -H "Authorization: Bearer $t" "https://api.hetzner.cloud/v1/servers?label_selector=ckne-lab&per_page=50" \
+                   | jq -r '.servers[].labels["ckne-lab"]' | sort -u)
+          else
+            want=$(echo "$QUESTIONS" | tr ' ,' '\n\n' | grep . | sed -E 's/^[qQ]?0*([0-9]+)$/\1/' | xargs -n1 printf 'q%02d\n' | sort -u)
+          fi
+          echo "matrix=$(echo "$want" | grep . | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  down:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    uses: ./.github/workflows/_lab-destroy.yml
+    with:
+      matrix: ${{ needs.plan.outputs.matrix }}

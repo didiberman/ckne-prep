@@ -29,7 +29,7 @@ locals {
   common_dir = "${local.labs_dir}/common"
   q_dir      = "${local.labs_dir}/${var.question}"
   name       = "ckne-${var.question}-${random_id.suffix.hex}"
-  labels     = { "ckne-lab" = var.question }
+  labels     = { "ckne-lab" = var.question, "ckne-expires" = tostring(var.expires_at) }
   cp_ip      = "192.168.100.31"
 
   workers = [for i in range(var.workers) : {
@@ -40,8 +40,10 @@ locals {
   # Everything the VM needs is uploaded as a tarball: common/ + this question's
   # setup.sh, optional cilium-values.yaml and files/. verify.sh and solution.sh
   # are deliberately NOT uploaded (they are streamed over SSH when you run them).
-  q_files = [for f in fileset(local.q_dir, "**") : f
-  if !contains(["verify.sh", "solution.sh", "main.tf", "README.md"], f) && !startswith(f, ".") && !startswith(f, "terraform")]
+  q_files = sort(concat(
+    tolist(fileset(local.q_dir, "{setup.sh,cilium-values.yaml}")),
+    tolist(fileset(local.q_dir, "files/**")),
+  ))
 
   content_hash = sha1(join("", concat(
     [for f in fileset(local.common_dir, "**") : filesha1("${local.common_dir}/${f}")],
@@ -244,7 +246,7 @@ locals {
 
 resource "terraform_data" "provision" {
   for_each         = local.nodes
-  triggers_replace = [each.value.host, local.content_hash]
+  triggers_replace = [each.value.host, local.content_hash, sha1(join("", var.extra_ssh_keys))]
 
   connection {
     type        = "ssh"
@@ -276,10 +278,16 @@ resource "terraform_data" "provision" {
     destination = "/etc/ckne/id_ed25519"
   }
 
+  provisioner "file" {
+    content     = join("\n", concat(var.extra_ssh_keys, [""]))
+    destination = "/etc/ckne/extra_authorized_keys"
+  }
+
   provisioner "remote-exec" {
     inline = [
       "set -e",
       "chmod 600 /etc/ckne/id_ed25519",
+      "grep -vxFf /root/.ssh/authorized_keys /etc/ckne/extra_authorized_keys | grep . >> /root/.ssh/authorized_keys || true",
       "rm -rf /opt/ckne/common /opt/ckne/q",
       "python3 -c 'import zipfile; zipfile.ZipFile(\"/opt/ckne/bundle.zip\").extractall(\"/opt/ckne\")'",
       "cp /opt/ckne/common/ckne-bootstrap.service /etc/systemd/system/ckne-bootstrap.service",

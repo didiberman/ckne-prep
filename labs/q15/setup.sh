@@ -8,7 +8,12 @@ mkdir -p /course/15
 cp files/cluster-config.yaml files/peer-config.yaml files/advertisement.yaml /course/15/
 
 # --- the "data center router": FRR in podman, network 10.10.0.0/24, node = 10.10.0.1
-retry 5 10 apt-get install -yq podman
+retry 5 10 apt-get install -yq podman netavark aardvark-dns
+# Force podman's own network stack: with the CNI backend, "routernet" would be written to
+# /etc/cni/net.d - and Cilium (the cluster CNI) removes foreign configs from there.
+mkdir -p /etc/containers/containers.conf.d
+printf '[network]\nnetwork_backend = "netavark"\n' > /etc/containers/containers.conf.d/ckne.conf
+[[ $(podman info --format '{{.Host.NetworkBackend}}') == netavark ]] || podman system reset -f
 mkdir -p /etc/ckne-router
 install -m 0644 files/frr.conf /etc/ckne-router/frr.conf
 install -m 0644 files/daemons /etc/ckne-router/daemons

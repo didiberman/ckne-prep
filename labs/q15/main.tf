@@ -16,15 +16,28 @@ variable "allowed_cidrs" {
   default = ["0.0.0.0/0", "::/0"]
 }
 
+variable "extra_ssh_keys" {
+  type    = list(string)
+  default = []
+}
+
+variable "expires_at" {
+  type    = number
+  default = 0
+}
+
 module "lab" {
-  source        = "../terraform/modules/lab"
-  question      = "q15"
-  hostname      = "ckne5291"
-  location      = var.location
-  server_type   = var.server_type
-  allowed_cidrs = var.allowed_cidrs
+  source         = "../terraform/modules/lab"
+  question       = "q15"
+  hostname       = "ckne5291"
+  location       = var.location
+  server_type    = var.server_type
+  allowed_cidrs  = var.allowed_cidrs
+  extra_ssh_keys = var.extra_ssh_keys
+  expires_at     = var.expires_at
 }
 
 output "lab" {
-  value = module.lab
+  value     = module.lab
+  sensitive = true
 }

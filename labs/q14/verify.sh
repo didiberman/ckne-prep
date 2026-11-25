@@ -25,9 +25,9 @@ q() { jq -c "select($1)" "$FLOWS" | head -1; }
 SRC='.flow.source.namespace == "%s" and (.flow.source.pod_name | startswith("%s"))'
 flow_exists() { [[ -n $(q "$1") ]] || { echo "no AUDIT flow matching: $1"; return 1; }; }
 flow_absent() { local f; f=$(q "$1"); [[ -z "$f" ]] || { echo "unexpected AUDIT flow: ${f:0:300}"; return 1; }; }
-c1='.flow.source.pod_name // "" | startswith("client-v1")'
-c2='.flow.source.pod_name // "" | startswith("client-v2")'
-ms='.flow.source.pod_name // "" | startswith("messenger")'
+c1='((.flow.source.pod_name // "") | startswith("client-v1"))'
+c2='((.flow.source.pod_name // "") | startswith("client-v2"))'
+ms='((.flow.source.pod_name // "") | startswith("messenger"))'
 to_msg='(.flow.destination.pod_name // "" | startswith("messenger"))'
 port() { echo "(.flow.l4.TCP.destination_port == $1)"; }
 only_expected() {

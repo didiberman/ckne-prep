@@ -26,3 +26,13 @@ output "ssh_key_path" {
 output "ssh_command" {
   value = "ssh -i ${local_sensitive_file.ssh_key.filename} root@${hcloud_server.cp.ipv4_address}"
 }
+
+output "ssh_private_key" {
+  description = "Generated lab key (lets ./lab ssh work for labs created elsewhere, e.g. in GitHub Actions)."
+  value       = tls_private_key.ssh.private_key_openssh
+  sensitive   = true
+}
+
+output "expires_at" {
+  value = var.expires_at
+}

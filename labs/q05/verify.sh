@@ -11,7 +11,7 @@ agents_wg() {
   for p in $(kubectl -n kube-system get pods -l k8s-app=cilium -o name); do
     out=$(kubectl -n kube-system exec "$p" -c cilium-agent -- cilium-dbg encrypt status)
     echo "$p: $(tr '\n' ' ' <<<"$out")"
-    grep -qi 'wireguard' <<<"$out" && grep -Eq 'Peers?: *1' <<<"$out" || return 1
+    grep -qi 'wireguard' <<<"$out" && grep -Eiq 'peers?: *1' <<<"$out" || return 1
   done
 }
 plaintext_only_on_wg() {

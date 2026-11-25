@@ -26,7 +26,10 @@ sleep 20
 kubectl -n indus get svc api
 kubectl -n indus exec deploy/dashboard -- nslookup legacy-api.indus
 
-# Step 3 - CoreDNS log lines of the rewritten queries
+# Step 3 - CoreDNS log lines of the rewritten queries.
+#   Only the exact name legacy-api.indus.svc.cluster.local. - the search-path
+#   variants (legacy-api.indus.indus.svc..., legacy-api.indus.cluster.local., ...)
+#   are failed lookups, not rewritten queries.
 kubectl -n kube-system logs -l k8s-app=kube-dns --tail=-1 --prefix=false \
-  | grep 'legacy-api.indus' > /course/19/coredns.log
+  | grep -F ' IN legacy-api.indus.svc.cluster.local. ' > /course/19/coredns.log
 head -3 /course/19/coredns.log

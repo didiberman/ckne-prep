@@ -1,0 +1,38 @@
+name: lab-reaper
+
+# Destroys labs whose ckne-expires label (set from ttl_hours) is in the past.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - id: pick
+        run: |
+          t=$(gcloud secrets versions access latest --secret hetzner_key --project didiberman); echo "::add-mask::$t"
+          now=$(date +%s)
+          expired=$(curl -fsS -H "Authorization: Bearer $t" "https://api.hetzner.cloud/v1/servers?label_selector=ckne-lab&per_page=50" \
+            | jq -r --argjson now "$now" '.servers[] | select((.labels["ckne-expires"] // "0" | tonumber) as $e | $e > 0 and $e < $now) | .labels["ckne-lab"]' | sort -u)
+          echo "expired: $(echo $expired)"
+          echo "matrix=$(echo "$expired" | grep . | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  reap:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    uses: ./.github/workflows/_lab-destroy.yml
+    with:
+      matrix: ${{ needs.plan.outputs.matrix }}

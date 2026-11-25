@@ -31,8 +31,10 @@ Add/set:
 
 ```yaml
 data:
-  enable-ipv4-egress-gateway: "true"
+  enable-egress-gateway: "true"
 ```
+
+> ⚠️ In Cilium 1.20 the key is **`enable-egress-gateway`** (Helm `egressGateway.enabled`). The older `enable-ipv4-egress-gateway` is ignored: the `CiliumEgressGatewayPolicy` CRD is never registered (`no matches for kind "CiliumEgressGatewayPolicy"`) and `cilium-dbg bpf egress list` says `Cannot find egress gateway bpf maps`. If unsure, compare with `helm template ... --set egressGateway.enabled=true`.
 
 (Egress gateway also needs `kube-proxy-replacement: "true"` and `enable-bpf-masquerade: "true"` – check they are already set; if not, set them too.)
 
@@ -78,7 +80,11 @@ kubectl apply -f /course/8/egress-policy.yaml
 ```bash
 kubectl -n kube-system get pods -l k8s-app=cilium -o wide          # pick the agent on the master node
 kubectl -n kube-system exec <cilium-agent-on-master> -- cilium-dbg bpf egress list
-# -> entries with the exiter pod IPs, dest 0.0.0.0/0, egress IP 192.168.100.155
+# Source IP      Destination CIDR   Egress IP         Gateway IP       Egress Ifindex
+# 10.244.0.152   10.96.0.0/12       192.168.100.155   Excluded CIDR    0
+# 10.244.0.152   10.244.0.0/16      192.168.100.155   Excluded CIDR    0
+# 10.244.0.152   0.0.0.0/0          192.168.100.155   192.168.100.31   0
+# (one block per exiter Pod in snake - none for Pods in other namespaces)
 ```
 
 ## Gotchas
@@ -86,3 +92,5 @@ kubectl -n kube-system exec <cilium-agent-on-master> -- cilium-dbg bpf egress li
 - Pod selector needs `io.kubernetes.pod.namespace: snake` to be limited to that namespace.
 - Operator **and** agents must restart after changing `cilium-config`.
 - Excluded CIDRs keep in-cluster traffic out of the egress path.
+- The CRD only exists once the operator restarted with the feature enabled - apply the policy after the restart.
+- *(Tested on the lab: `labs/q08`.)*

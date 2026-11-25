@@ -1,0 +1,109 @@
+name: lab-up
+
+# Create up to 3 practice labs at a time on Hetzner and SSH into them.
+#   Actions -> lab-up -> Run workflow -> questions "q05 q12"
+# The run summary shows the ssh commands. Your GitHub account's public SSH keys
+# (github.com/<you>.keys) are installed for root. Labs are destroyed by lab-reaper
+# after ttl_hours, or earlier with lab-down / ./labs/lab down <q>.
+on:
+  workflow_dispatch:
+    inputs:
+      questions:
+        description: "1-3 questions, space separated (e.g. 'q05 q12')"
+        required: true
+      ttl_hours:
+        description: "Destroy automatically after N hours"
+        required: true
+        default: "4"
+      my_ip:
+        description: "Your IP/CIDR for SSH + NodePorts (empty = open to all, key-only SSH)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: lab-up            # serialize so the "max 3 labs" check can't race
+  cancel-in-progress: false
+
+env:
+  MAX_LABS: 3
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - id: pick
+        name: Validate request against running labs
+        env:
+          QUESTIONS: ${{ github.event.inputs.questions }}
+        run: |
+          t=$(gcloud secrets versions access latest --secret hetzner_key --project didiberman); echo "::add-mask::$t"
+          want=$(echo "$QUESTIONS" | tr ' ,' '\n\n' | grep . | sed -E 's/^[qQ]?0*([0-9]+)$/\1/' | xargs -n1 printf 'q%02d\n' | sort -u)
+          for q in $want; do cut -f1 labs/labs.tsv | grep -qx "$q" || { echo "::error::unknown question $q"; exit 1; }; done
+          running=$(curl -fsS -H "Authorization: Bearer $t" "https://api.hetzner.cloud/v1/servers?label_selector=ckne-lab&per_page=50" \
+                    | jq -r '.servers[].labels["ckne-lab"]' | sort -u)
+          echo "running: $(echo $running)"; echo "requested: $(echo $want)"
+          for q in $want; do echo "$running" | grep -qx "$q" && { echo "::error::$q is already running (lab-down first)"; exit 1; }; done
+          total=$(printf '%s\n%s\n' "$running" "$want" | grep . | sort -u | wc -l)
+          [ "$total" -le "$MAX_LABS" ] || { echo "::error::that would be $total labs, max is $MAX_LABS"; exit 1; }
+          echo "matrix=$(echo "$want" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  up:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        question: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      CKNE_STATE_BUCKET: ${{ vars.CKNE_STATE_BUCKET }}
+      CKNE_GITHUB_USER: ${{ github.actor }}
+      CKNE_TTL_HOURS: ${{ github.event.inputs.ttl_hours }}
+      CKNE_EXTRA_CIDRS: ${{ github.event.inputs.my_ip || '0.0.0.0/0 ::/0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.13.4
+          terraform_wrapper: false
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Hetzner token
+        run: |
+          t=$(gcloud secrets versions access latest --secret hetzner_key --project didiberman)
+          echo "::add-mask::$t"; echo "HCLOUD_TOKEN=$t" >> "$GITHUB_ENV"
+      - name: Create ${{ matrix.question }}
+        run: ./labs/lab up ${{ matrix.question }}
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "## ${{ matrix.question }} is ready"
+            echo '```'
+            ./labs/lab info ${{ matrix.question }}
+            echo '```'
+            echo "SSH with your GitHub key: \`ssh root@<cp ip>\`"
+            echo
+            echo '<details><summary>Task</summary>'
+            echo
+            ./labs/lab question ${{ matrix.question }}
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Clean up on failure
+        if: failure()
+        run: ./labs/lab down ${{ matrix.question }}

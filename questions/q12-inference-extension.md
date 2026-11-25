@@ -94,3 +94,5 @@ cat /course/12/completion.json                                              # JS
 
 - The route's backendRef is an `InferencePool` (group `inference.networking.k8s.io`), **not** a Service.
 - `poolRef` links the objective to the pool; `priority` is an integer.
+- Use the API group from the template: in GIE ≤ v1.5 `InferenceObjective` is `inference.networking.x-k8s.io/v1alpha2`; newer releases moved it to `llm-d.ai/v1alpha2` (llm-d-router).
+- *(Tested on the lab: `labs/q12`, Istio 1.32 as inference gateway, GIE v1.5.0, llm-d-inference-sim.)*

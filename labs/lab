@@ -9,11 +9,18 @@
 #   ./lab solve q05                apply the reference solution (spoiler)
 #   ./lab down q05                 destroy everything of that lab
 #   ./lab test q05 [q06 ...|all]   up -> verify must FAIL -> solve -> verify must PASS -> down
+#   ./lab info q05                 IPs, ssh command and expiry of a running lab
 #   ./lab status                   running lab servers
 #   ./lab nuke                     delete ALL lab resources in the Hetzner project
 #
 # Hetzner token: $HCLOUD_TOKEN, otherwise GCP Secret Manager
 # (secret $CKNE_GCP_SECRET in project $CKNE_GCP_PROJECT).
+#
+# Optional environment:
+#   CKNE_STATE_BUCKET=<gcs bucket>   keep Terraform state in GCS (share labs between laptop and GitHub Actions)
+#   CKNE_GITHUB_USER=<login>         also allow that GitHub user's public SSH keys (github.com/<login>.keys)
+#   CKNE_TTL_HOURS=<n>               label the lab to be destroyed by the reaper workflow after n hours
+#   CKNE_EXTRA_CIDRS="1.2.3.4/32"    extra source ranges for SSH/NodePorts (your IP is added automatically)
 set -Eeuo pipefail
 
 LABS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -24,6 +31,9 @@ CKNE_LOCATIONS=${CKNE_LOCATIONS:-"hel1 fsn1 nbg1"}
 CKNE_SERVER_TYPES=${CKNE_SERVER_TYPES:-"cx33 cx43 cpx32 ccx13"}
 export TF_PLUGIN_CACHE_DIR=${TF_PLUGIN_CACHE_DIR:-$HOME/.terraform.d/plugin-cache}
 export TF_IN_AUTOMATION=1
+# GCS remote state: bill API calls to the lab project (avoids "User project ... invalid"
+# when your gcloud ADC carries another quota project)
+[[ -n "${CKNE_STATE_BUCKET:-}" ]] && export GOOGLE_CLOUD_QUOTA_PROJECT=${GOOGLE_CLOUD_QUOTA_PROJECT:-$CKNE_GCP_PROJECT}
 
 if [[ -t 1 ]]; then B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'; else B="" G="" R="" Y="" N=""; fi
 say() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
@@ -49,9 +59,45 @@ qid() {
 }
 
 tf() { local q=$1; shift; terraform -chdir="$LABS_DIR/$q" "$@"; }
-state_exists() { [[ -s "$LABS_DIR/$1/terraform.tfstate" ]] && tf "$1" state list 2>/dev/null | grep -q hcloud_server; }
+
+# terraform init, optionally with GCS remote state (backend_override.tf is gitignored)
+tf_init() {
+  local q=$1 ov="$LABS_DIR/$1/backend_override.tf" want="" lock="$TF_PLUGIN_CACHE_DIR/.ckne-init.lock" waited=0
+  if [[ -n "${CKNE_STATE_BUCKET:-}" ]]; then
+    want=$(printf 'terraform {\n  backend "gcs" {\n    bucket = "%s"\n    prefix = "ckne-labs/%s"\n  }\n}\n' "$CKNE_STATE_BUCKET" "$q")
+  fi
+  if [[ "$want" != "$(cat "$ov" 2>/dev/null)" ]]; then
+    if [[ -n "$want" ]]; then printf '%s\n' "$want" > "$ov"; else rm -f "$ov"; fi
+    rm -rf "$LABS_DIR/$q/.terraform/terraform.tfstate"
+  fi
+  [[ -f "$LABS_DIR/$q/.terraform/terraform.tfstate" || ( -z "$want" && -d "$LABS_DIR/$q/.terraform/providers" ) ]] && return 0
+  mkdir -p "$TF_PLUGIN_CACHE_DIR"
+  # parallel inits must not write the shared plugin cache at the same time
+  until mkdir "$lock" 2>/dev/null; do sleep 2; waited=$((waited + 2)); ((waited > 300)) && rm -rf "$lock"; done
+  local try
+  for try in 1 2 3; do
+    tf "$q" init -input=false -reconfigure >/dev/null && break
+    ((try == 3)) && { rmdir "$lock"; die "terraform init failed for $q"; }
+    warn "terraform init failed (attempt $try), retrying"; sleep 10
+  done
+  rmdir "$lock"
+}
+state_exists() {
+  local list
+  [[ -n "${CKNE_STATE_BUCKET:-}" || -s "$LABS_DIR/$1/terraform.tfstate" ]] || return 1
+  tf_init "$1"
+  list=$(tf "$1" state list 2>/dev/null) || return 1
+  [[ "$list" == *hcloud_server.cp* ]]
+}
 out() { tf "$1" output -json lab 2>/dev/null | jq -r "$2"; }
-key() { echo "$LABS_DIR/$1/.lab/id_ed25519"; }
+key() {
+  local f="$LABS_DIR/$1/.lab/id_ed25519"
+  if [[ ! -s "$f" ]]; then # lab created elsewhere (e.g. GitHub Actions) -> key from state
+    mkdir -p "$(dirname "$f")"
+    (umask 077; out "$1" .ssh_private_key > "$f")
+  fi
+  echo "$f"
+}
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=15)
 
 node_ip() { # q node
@@ -70,10 +116,24 @@ nodes() { # all node names of a lab
 }
 rssh() { local q=$1 n=$2; shift 2; ssh -i "$(key "$q")" "${SSH_OPTS[@]}" "root@$(node_ip "$q" "$n")" "$@"; }
 
-my_cidr() {
-  local ip
+allowed_cidrs() {
+  local ip list=()
   ip=$(curl -s -4 -m 5 https://api.ipify.org || true)
-  if [[ "$ip" =~ ^[0-9.]+$ ]]; then echo "[\"$ip/32\"]"; else warn "could not detect your public IP - opening SSH/NodePorts to everyone"; echo '["0.0.0.0/0","::/0"]'; fi
+  if [[ ! "$ip" =~ ^[0-9.]+$ ]]; then
+    warn "could not detect your public IP - opening SSH/NodePorts to everyone"
+    echo '["0.0.0.0/0","::/0"]'; return
+  fi
+  list=("$ip/32")
+  for c in ${CKNE_EXTRA_CIDRS:-}; do list+=("$c"); done
+  printf '%s\n' "${list[@]}" | jq -R . | jq -sc 'unique'
+}
+
+extra_keys() {
+  [[ -n "${CKNE_GITHUB_USER:-}" ]] || { echo '[]'; return; }
+  local k
+  k=$(curl -fsS -m 10 "https://github.com/$CKNE_GITHUB_USER.keys" || true)
+  [[ -n "$k" ]] || warn "no public SSH keys found for GitHub user $CKNE_GITHUB_USER"
+  printf '%s\n' "$k" | jq -R . | jq -sc 'map(select(length > 0))'
 }
 
 cmd_list() {
@@ -123,19 +183,20 @@ wait_ready() {
 }
 
 cmd_up() {
-  local q loc type ok=0 cidrs
+  local q loc type ok=0 cidrs keys expires=0
   q=$(qid "$1")
   token
-  mkdir -p "$TF_PLUGIN_CACHE_DIR"
   say "terraform init ($q)"
-  tf "$q" init -input=false -upgrade >/dev/null
-  cidrs=$(my_cidr)
+  tf_init "$q"
+  cidrs=$(allowed_cidrs)
+  keys=$(extra_keys)
+  [[ -n "${CKNE_TTL_HOURS:-}" ]] && expires=$(($(date +%s) + CKNE_TTL_HOURS * 3600))
   for type in $CKNE_SERVER_TYPES; do
     for loc in $CKNE_LOCATIONS; do
       say "creating $q in $loc ($type)"
       mkdir -p "$LABS_DIR/$q/.lab"
       if tf "$q" apply -input=false -auto-approve -var "location=$loc" -var "server_type=$type" -var "allowed_cidrs=$cidrs" \
-        > "$LABS_DIR/$q/.lab/apply.log" 2>&1; then
+        -var "extra_ssh_keys=$keys" -var "expires_at=$expires" > "$LABS_DIR/$q/.lab/apply.log" 2>&1; then
         ok=1; break 2
       fi
       if grep -qE 'resource_unavailable|unsupported location|server type .* (is )?not available' "$LABS_DIR/$q/.lab/apply.log"; then
@@ -151,7 +212,23 @@ cmd_up() {
   echo
   cmd_question "$q"
   echo
-  say "connect: ./lab ssh $q    grade: ./lab verify $q    destroy: ./lab down $q"
+  cmd_info "$q"
+}
+
+cmd_info() {
+  local q exp n ip
+  q=$(qid "$1")
+  state_exists "$q" || die "$q is not running"
+  say "$q ($(out "$q" .hostname))"
+  for n in $(nodes "$q"); do
+    ip=$(node_ip "$q" "$n")
+    printf '   %-9s ssh root@%s\n' "$n" "$ip"
+  done
+  exp=$(out "$q" '.expires_at // 0')
+  if [[ "$exp" != 0 ]]; then
+    echo "   expires  $(date -u -r "$exp" +%FT%TZ 2>/dev/null || date -u -d "@$exp" +%FT%TZ) (reaper destroys it after that)"
+  fi
+  echo "   with this repo: ./lab ssh $q   ./lab verify $q   ./lab down $q"
 }
 
 cmd_ssh() {
@@ -166,8 +243,13 @@ cmd_ssh() {
 stream() { # q script
   local q=$1
   state_exists "$q" || die "$q is not running (./lab up $q)"
-  { echo "CKNE_COLOR=$([[ -t 1 ]] && echo 1 || echo 0)"; cat "$LABS_DIR/common/verify-lib.sh" "$2"; } |
-    rssh "$q" cp 'bash -s'
+  { echo "CKNE_COLOR=$([[ -t 1 ]] && echo 1 || echo 0)"; cat "$LABS_DIR/common/verify-lib.sh" "$2"; } | run_remote "$q"
+}
+
+# Upload a script to a temp file on the node and run it there. (Feeding it to
+# "bash -s" breaks as soon as the script runs anything that reads stdin, e.g. ssh.)
+run_remote() {
+  rssh "$1" cp 'f=$(mktemp /root/.ckne-run.XXXXXX); cat > "$f"; bash "$f" </dev/null; rc=$?; rm -f "$f"; exit $rc'
 }
 
 cmd_verify() {
@@ -185,14 +267,14 @@ cmd_solve() {
     [[ $a == [yY]* ]] || exit 0
   fi
   state_exists "$q" || die "$q is not running"
-  rssh "$q" cp 'bash -s' < "$LABS_DIR/$q/solution.sh"
+  run_remote "$q" < "$LABS_DIR/$q/solution.sh"
 }
 
 cmd_down() {
   local q
   q=$(qid "$1")
   token
-  if [[ -d "$LABS_DIR/$q/.terraform" ]]; then
+  if state_exists "$q"; then
     say "destroying $q"
     tf "$q" destroy -input=false -auto-approve -var "allowed_cidrs=[\"0.0.0.0/0\"]" >/dev/null
   fi
@@ -201,7 +283,7 @@ cmd_down() {
 }
 
 cmd_test() {
-  local q a rc1 rc2 log keep=0
+  local q a rc1 rc2 log out keep=0
   local -a results=() args=()
   for a in "$@"; do [[ $a == --keep ]] && keep=1 || args+=("$a"); done
   if [[ ${args[0]:-} == all ]]; then args=(); while read -r q _; do args+=("$q"); done < "$LABS_DIR/labs.tsv"; fi
@@ -214,11 +296,13 @@ cmd_test() {
       echo "### $q $(date -u +%FT%TZ)"
       cmd_up "$q"
       echo "### verify before solution (must FAIL)"
-      set +e; cmd_verify "$q"; rc1=$?; set -e
+      set +e; out=$(cmd_verify "$q" 2>&1); rc1=$?; set -e; echo "$out"
+      grep -q 'RESULT:' <<<"$out" || { echo "!! grader output incomplete"; rc1=2; }
       echo "### solution"
       cmd_solve "$q" -y
       echo "### verify after solution (must PASS)"
-      set +e; cmd_verify "$q"; rc2=$?; set -e
+      set +e; out=$(cmd_verify "$q" 2>&1); rc2=$?; set -e; echo "$out"
+      grep -q 'RESULT: PASS' <<<"$out" || rc2=1
       echo "### result: before=$rc1 after=$rc2"
     } 2>&1 | tee "$log" | grep -E '^(###|==>|  (PASS|FAIL)|RESULT|ERROR|!!)' || true
     if grep -q '### result: before=1 after=0' "$log"; then
@@ -256,11 +340,12 @@ case ${1:-help} in
   up | create) cmd_up "${2:-}" ;;
   wait) wait_ready "$(qid "${2:-}")" ;;
   ssh) shift; cmd_ssh "$@" ;;
+  info) cmd_info "${2:-}" ;;
   verify | check) cmd_verify "${2:-}" ;;
   solve | solution) cmd_solve "${2:-}" "${3:-}" ;;
   down | destroy) cmd_down "${2:-}" ;;
   test) shift; cmd_test "$@" ;;
   status) cmd_status ;;
   nuke) cmd_nuke ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

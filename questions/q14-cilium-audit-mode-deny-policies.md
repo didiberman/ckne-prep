@@ -46,6 +46,8 @@ In audit mode, deny verdicts are only **logged** as `AUDIT` – traffic still fl
 
 Check labels first (YAML assumes `app=<name>`): `kubectl get pods -A --show-labels | grep -E 'client|messenger'`
 
+> ⚠️ **Trap (verified on the lab):** a policy that contains *only* deny rules still switches the selected Pod into **default-deny** for that direction. Without the fix below, DNS lookups and every other connection of `client-v1`, `client-v2` and `messenger` would also show up as `AUDIT` (`policy-verdict:none`) – i.e. "other traffic" would be affected. Add `enableDefaultDeny: {egress: false}` (or an extra allow-all rule `egress: [{toEntities: [all]}]`).
+
 ```yaml
 # client-v1 -> messenger, any port
 apiVersion: cilium.io/v2
@@ -57,6 +59,8 @@ spec:
   endpointSelector:
     matchLabels:
       app: client-v1
+  enableDefaultDeny:
+    egress: false          # only deny what is listed, don't default-deny the rest
   egressDeny:
   - toEndpoints:
     - matchLabels:
@@ -73,6 +77,8 @@ spec:
   endpointSelector:
     matchLabels:
       app: client-v2
+  enableDefaultDeny:
+    egress: false
   egressDeny:
   - toEndpoints:
     - matchLabels:
@@ -93,6 +99,8 @@ spec:
   endpointSelector:
     matchLabels:
       app: messenger
+  enableDefaultDeny:
+    egress: false
   egressDeny:
   - toEntities:
     - world
@@ -128,3 +136,6 @@ hubble observe --verdict AUDIT --since 5m > /course/14/audit.log
 - Use `toEntities: world` for "internet only" – a plain `0.0.0.0/0` CIDR would also match cluster IPs.
 - `--reuse-values` keeps the existing Helm config.
 - Remove duplicates from `audit.log` – exactly one flow per denied connection.
+- Deny-only policies put the endpoint into default-deny → use `enableDefaultDeny: {egress: false}` (see above). Check with `hubble observe --verdict AUDIT`: you must see **only** the three expected flows, no DNS.
+- AUDIT lines look like: `yukon-client/client-v1-…:41234 (ID:…) -> yukon-messenger/messenger-0:2222 (ID:…) policy-verdict:L3-Only EGRESS AUDITED (TCP Flags: SYN)`
+- *(Tested on the lab: `labs/q14`.)*

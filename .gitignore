@@ -7,4 +7,6 @@
 *.tfstate.*
 crash.log
 labs/q*/.lab/
-labs/.results/*.log
+labs/.results/
+.terraform.lock.hcl
+labs/q*/backend_override.tf

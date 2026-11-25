@@ -9,7 +9,7 @@ established() {
 cilium_peer() {
   local out
   out=$(cilium bgp peers 2>&1); echo "$out"
-  grep -E '65001\s+10\.10\.0\.2\s+65000\s+established' <<<"$out" >/dev/null
+  grep -w 65001 <<<"$out" | grep -w 65000 | grep -F 10.10.0.2 | grep -qw established
 }
 routes_exact() {
   local want got

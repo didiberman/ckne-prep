@@ -10,7 +10,21 @@ Every question lives in its own file in [`questions/`](./questions). Each file h
 4. **Verify** – how to check it worked
 5. **Gotchas** – the usual traps
 
-**All in one file:** [ALL-QUESTIONS-AND-ANSWERS.md](ALL-QUESTIONS-AND-ANSWERS.md) – all 20 questions first, all answers at the bottom (with jump links between each question and its answer). It is generated from the per-question files, so edit those and regenerate if you change anything.
+**All in one file:** [ALL-QUESTIONS-AND-ANSWERS.md](ALL-QUESTIONS-AND-ANSWERS.md) – all 20 questions first, all answers at the bottom (with jump links between each question and its answer). It is generated from the per-question files – edit those, then run `python3 scripts/build-all-in-one.py`.
+
+## Hands-on labs
+
+Every question can be practised on a real, disposable cluster on Hetzner Cloud, with a grader:
+
+```
+cd labs
+./lab up q05      # build the environment of question 5
+./lab ssh q05     # work on it
+./lab verify q05  # grade it
+./lab down q05    # destroy it
+```
+
+Labs can also be started from GitHub Actions (`lab-up`, up to 3 at a time). See [labs/README.md](labs/README.md).
 
 ## Index
 
@@ -55,8 +69,6 @@ Every question lives in its own file in [`questions/`](./questions). Each file h
 
 ## Important notes
 
-- **The answers are written from my knowledge of Cilium / Kubernetes / Gateway API / Istio, not tested against the real simulator clusters.** Labels (`app=…`), exact resource names in templates, API versions of alpha CRDs, and interface names vary per lab – each file tells you what to look up first (`kubectl get … --show-labels`, `kubectl api-resources`, the templates in `/course/<n>/`).
+- **Every answer has been run end to end on the Hetzner labs in `labs/`** (setup → grader fails → solution → grader passes). They were not run against the real simulator clusters, though. Labels (`app=…`), exact resource names in templates, API versions of alpha CRDs, and interface names can differ there, so each file tells you what to look up first (`kubectl get … --show-labels`, `kubectl api-resources`, the templates in `/course/<n>/`).
 - Questions 3, 9, 10 and 12 had no visible question number in the screenshots; I numbered them by position and by their `/course/<n>/` paths (see the note at the top of those files).
 - Questions 12 and 15 included diagrams; the original diagram images are embedded in those question files (copies in [`images/`](./images)).
-- The repo's `openspec/` directory belongs to the Rightsizely app and is unrelated to this study material, so I left it untouched.
-- I used Claude Sonnet 5.5 to co-author this material. I did not commit anything – when you're happy with it, you can run `git add ckne-simulator && git commit -m "Add CKNE simulator questions and answers"` yourself.

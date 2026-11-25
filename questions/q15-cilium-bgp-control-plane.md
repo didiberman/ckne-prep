@@ -94,3 +94,5 @@ kubectl -n tiber get svc --show-labels
 - The chain of references must match: ClusterConfig `peerConfigRef.name` → PeerConfig `metadata.name`; PeerConfig `advertisements.matchLabels` → Advertisement `metadata.labels`.
 - Service selector must be specific (`exposure: external`) – don't use a catch-all selector or all LB IPs get announced.
 - `peerASN` is the router's (65000), `localASN` is ours (65001). Don't touch the router.
+- Expected `cilium bgp peers` line: `ckne5291   65001   65000   10.10.0.2   established   …   ipv4/unicast   2   2` (2 = the two exposure=external Services).
+- *(Tested on the lab: `labs/q15`, FRR 10.7 router in podman.)*
