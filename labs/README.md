@@ -88,6 +88,7 @@ terraform init && terraform apply          # WIF pool + provider, CI service acc
 gh variable set GCP_WIF_PROVIDER       --body "$(terraform output -raw workload_identity_provider)"
 gh variable set GCP_CI_SERVICE_ACCOUNT --body "$(terraform output -raw service_account)"
 gh variable set CKNE_STATE_BUCKET      --body "$(terraform output -raw state_bucket)"
+gh variable set CKNE_SSH_PUBLIC_KEYS   --body "$(cat ~/.ssh/id_rsa.pub)"   # if your GitHub account has no SSH keys
 ```
 
 The CI identity can only read the `hetzner_key` secret and read/write the state bucket,

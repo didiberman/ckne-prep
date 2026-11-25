@@ -2,8 +2,8 @@ name: lab-up
 
 # Create up to 3 practice labs at a time on Hetzner and SSH into them.
 #   Actions -> lab-up -> Run workflow -> questions "q05 q12"
-# The run summary shows the ssh commands. Your GitHub account's public SSH keys
-# (github.com/<you>.keys) are installed for root. Labs are destroyed by lab-reaper
+# The run summary shows the ssh commands. Root accepts your GitHub account's public
+# SSH keys (github.com/<you>.keys) and the keys in repo variable CKNE_SSH_PUBLIC_KEYS. Labs are destroyed by lab-reaper
 # after ttl_hours, or earlier with lab-down / ./labs/lab down <q>.
 on:
   workflow_dispatch:
@@ -70,6 +70,7 @@ jobs:
     env:
       CKNE_STATE_BUCKET: ${{ vars.CKNE_STATE_BUCKET }}
       CKNE_GITHUB_USER: ${{ github.actor }}
+      CKNE_SSH_PUBLIC_KEYS: ${{ vars.CKNE_SSH_PUBLIC_KEYS }}
       CKNE_TTL_HOURS: ${{ github.event.inputs.ttl_hours }}
       CKNE_EXTRA_CIDRS: ${{ github.event.inputs.my_ip || '0.0.0.0/0 ::/0' }}
     steps:
@@ -97,7 +98,7 @@ jobs:
             echo '```'
             ./labs/lab info ${{ matrix.question }}
             echo '```'
-            echo "SSH with your GitHub key: \`ssh root@<cp ip>\`"
+            echo "SSH with your own key (GitHub keys / CKNE_SSH_PUBLIC_KEYS): \`ssh root@<cp ip>\`"
             echo
             echo '<details><summary>Task</summary>'
             echo

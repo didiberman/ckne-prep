@@ -19,6 +19,7 @@
 # Optional environment:
 #   CKNE_STATE_BUCKET=<gcs bucket>   keep Terraform state in GCS (share labs between laptop and GitHub Actions)
 #   CKNE_GITHUB_USER=<login>         also allow that GitHub user's public SSH keys (github.com/<login>.keys)
+#   CKNE_SSH_PUBLIC_KEYS="ssh-..."    also allow these public keys (newline separated)
 #   CKNE_TTL_HOURS=<n>               label the lab to be destroyed by the reaper workflow after n hours
 #   CKNE_EXTRA_CIDRS="1.2.3.4/32"    extra source ranges for SSH/NodePorts (your IP is added automatically)
 set -Eeuo pipefail
@@ -128,12 +129,13 @@ allowed_cidrs() {
   printf '%s\n' "${list[@]}" | jq -R . | jq -sc 'unique'
 }
 
-extra_keys() {
-  [[ -n "${CKNE_GITHUB_USER:-}" ]] || { echo '[]'; return; }
-  local k
-  k=$(curl -fsS -m 10 "https://github.com/$CKNE_GITHUB_USER.keys" || true)
-  [[ -n "$k" ]] || warn "no public SSH keys found for GitHub user $CKNE_GITHUB_USER"
-  printf '%s\n' "$k" | jq -R . | jq -sc 'map(select(length > 0))'
+extra_keys() { # public keys from $CKNE_SSH_PUBLIC_KEYS (newline separated) and github.com/<user>.keys
+  local k="${CKNE_SSH_PUBLIC_KEYS:-}" gh=""
+  if [[ -n "${CKNE_GITHUB_USER:-}" ]]; then
+    gh=$(curl -fsS -m 10 "https://github.com/$CKNE_GITHUB_USER.keys" || true)
+    [[ -n "$gh" ]] || warn "GitHub user $CKNE_GITHUB_USER has no public SSH keys (add one, or set CKNE_SSH_PUBLIC_KEYS)"
+  fi
+  printf '%s\n%s\n' "$k" "$gh" | jq -R . | jq -sc 'map(select(length > 0)) | unique'
 }
 
 cmd_list() {
@@ -347,5 +349,5 @@ case ${1:-help} in
   test) shift; cmd_test "$@" ;;
   status) cmd_status ;;
   nuke) cmd_nuke ;;
-  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
