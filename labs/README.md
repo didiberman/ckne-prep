@@ -32,7 +32,7 @@ Environment variables:
 | `CKNE_STATE_BUCKET` | keep Terraform state in this GCS bucket (needed to share labs with GitHub Actions) |
 | `CKNE_GITHUB_USER` | install that GitHub user's public SSH keys (`github.com/<user>.keys`) |
 | `CKNE_SSH_PUBLIC_KEYS` | install these public keys (one per line) |
-| `CKNE_TTL_HOURS` | label the lab so `lab-reaper` destroys it after N hours |
+| `CKNE_TTL_HOURS` | label the lab so the reaper destroys it after N hours (within ~10 min) |
 | `CKNE_EXTRA_CIDRS` | extra source ranges for SSH/NodePorts (your current IP is always added) |
 | `CKNE_LOCATIONS` | Hetzner locations to try (default `hel1 fsn1 nbg1`) |
 | `CKNE_SERVER_TYPES` | server types to try (default `cx33 cx43 cpx32 ccx13`) |
@@ -116,7 +116,7 @@ DNS AUDITed, and Q08 rejects a policy that also selects `app=exiter` Pods in oth
 |---|---|---|
 | `lab-up` | manual: `questions` (1–3), `ttl_hours`, `my_ip` | refuses if more than 3 labs would run; creates each lab in parallel with remote state; installs your GitHub keys + `CKNE_SSH_PUBLIC_KEYS`; run summary = ssh commands + task |
 | `lab-down` | manual: `questions` or `all` | `terraform destroy`, then deletes any leftovers by label |
-| `lab-reaper` | every 30 min | destroys labs whose `ckne-expires` label is in the past |
+| `lab-reaper` | manual, plus daily backup | destroys labs whose `ckne-expires` label is in the past. The real reaper runs in GCP every 10 min (below) |
 | `labs-e2e` | manual: `questions` | `./lab test` one lab at a time (2 h TTL in case the runner dies) |
 | `labs-lint` | push/PR touching `labs/**` | terraform fmt + validate for every lab, shellcheck, bash syntax |
 | `docs-check` | push/PR touching `questions/**` | `ALL-QUESTIONS-AND-ANSWERS.md` matches the question files |
@@ -132,6 +132,16 @@ Pushing documentation never creates VMs.
   bucket and bill API calls to the project. Nothing else.
 - Bucket `didiberman-ckne-labs-tfstate` (versioned, private). It holds lab state under
   `ckne-labs/qNN` and this config's own state under `ci/gcp-oidc`.
+- **Lab reaper** ([`reaper.tf`](../ci/gcp-oidc/reaper.tf), [`reaper.py`](../ci/gcp-oidc/reaper.py)):
+  Cloud Scheduler starts the Cloud Run job `ckne-lab-reaper` every 10 minutes. It deletes every lab
+  whose `ckne-expires` label is in the past (servers, firewalls, networks, SSH keys, then the
+  lab's state), so a 1-hour lab is gone at most ~10 minutes after it expires. Its own service
+  account can only read the Hetzner secret and the state bucket. It runs on GCP because GitHub's
+  scheduled workflows are best-effort: a `*/30` cron fired only every ~8 hours. Free-tier cost.
+  Logs: `terraform -chdir=ci/gcp-oidc output -raw reaper_logs | sh`. Run now:
+  `gcloud scheduler jobs run ckne-lab-reaper --location europe-west1 --project didiberman`.
+
+Apply with `GOOGLE_CLOUD_QUOTA_PROJECT=didiberman terraform -chdir=ci/gcp-oidc apply`.
 
 Repository variables used by the workflows:
 

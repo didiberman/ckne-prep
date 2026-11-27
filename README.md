@@ -16,7 +16,7 @@ Prep material for the Cilium / Kubernetes networking exam, based on the 20 simul
    - `my_ip` *(optional)*: your IP/CIDR. SSH and NodePorts are then only reachable from it. If empty, SSH is open but key-only.
 2. When it's done (~3–8 min), the **run summary** shows `ssh root@<ip>` and the task.
 3. Work on it: `ssh root@<ip>`. The login message shows the task, the files and the commands (see [On the lab VM](#on-the-lab-vm)).
-4. Finished? **Actions → `lab-down`** (questions or `all`). If you forget, `lab-reaper` destroys it after `ttl_hours`.
+4. Finished? **Actions → `lab-down`** (questions or `all`). If you forget, the reaper destroys it within ~10 minutes of `ttl_hours` running out.
 
 At most 3 labs run at the same time.
 
@@ -144,7 +144,7 @@ Running every answer against a real cluster found mistakes that only show up on 
 questions/          one file per question (scenario + answer)
 images/             diagrams from the simulator (Q12, Q15)
 labs/               the labs: ./lab CLI, Terraform module, bootstrap, qNN/{setup,verify,solution}
-ci/gcp-oidc/        GCP side of CI: OIDC identity pool, CI service account, state bucket
+ci/gcp-oidc/        GCP side: OIDC identity pool, CI service account, state bucket, lab reaper
 .github/workflows/  lab-up, lab-down, lab-reaper, labs-e2e, labs-lint, docs-check
 scripts/            build-all-in-one.py
 ```
@@ -162,7 +162,7 @@ this repository can assume the CI identity.
 | `labs-lint` | push/PR touching `labs/` | free – terraform fmt/validate, shellcheck |
 | `docs-check` | push/PR touching `questions/` | free – all-in-one file up to date |
 | `lab-up` / `lab-down` | manual | VMs while the lab exists |
-| `lab-reaper` | every 30 min | free unless something expired |
+| reaper | every 10 min, in GCP (Cloud Scheduler → Cloud Run job) | free tier. `lab-reaper` in GitHub is the manual/daily backup |
 | `labs-e2e` | manual (`gh workflow run labs-e2e -f questions="q05"`) | one VM at a time |
 
 Pushing docs never creates VMs.
@@ -170,7 +170,7 @@ Pushing docs never creates VMs.
 ## Costs
 
 A lab node is a Hetzner `cx33` (4 vCPU / 8 GB, about €0.016 per hour). Most labs are one VM.
-Forgotten labs are destroyed by `lab-reaper`; `cd labs && ./lab status` lists anything running.
+Forgotten labs are destroyed by the reaper within ~10 minutes of their TTL; `cd labs && ./lab status` lists anything running.
 
 ## Notes
 

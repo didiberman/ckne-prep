@@ -20,7 +20,7 @@
 #   CKNE_STATE_BUCKET=<gcs bucket>   keep Terraform state in GCS (share labs between laptop and GitHub Actions)
 #   CKNE_GITHUB_USER=<login>         also allow that GitHub user's public SSH keys (github.com/<login>.keys)
 #   CKNE_SSH_PUBLIC_KEYS="ssh-..."    also allow these public keys (newline separated)
-#   CKNE_TTL_HOURS=<n>               label the lab to be destroyed by the reaper workflow after n hours
+#   CKNE_TTL_HOURS=<n>               label the lab to be destroyed by the reaper (GCP, every 10 min) after n hours
 #   CKNE_EXTRA_CIDRS="1.2.3.4/32"    extra source ranges for SSH/NodePorts (your IP is added automatically)
 set -Eeuo pipefail
 

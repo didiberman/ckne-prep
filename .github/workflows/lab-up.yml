@@ -3,7 +3,7 @@ name: lab-up
 # Create up to 3 practice labs at a time on Hetzner and SSH into them.
 #   Actions -> lab-up -> Run workflow -> questions "q05 q12"
 # The run summary shows the ssh commands. Root accepts your GitHub account's public
-# SSH keys (github.com/<you>.keys) and the keys in repo variable CKNE_SSH_PUBLIC_KEYS. Labs are destroyed by lab-reaper
+# SSH keys (github.com/<you>.keys) and the keys in repo variable CKNE_SSH_PUBLIC_KEYS. Labs are destroyed by the reaper
 # after ttl_hours, or earlier with lab-down / ./labs/lab down <q>.
 on:
   workflow_dispatch:

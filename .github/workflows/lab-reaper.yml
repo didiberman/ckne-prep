@@ -1,9 +1,12 @@
 name: lab-reaper
 
 # Destroys labs whose ckne-expires label (set from ttl_hours) is in the past.
+# The real reaper is the Cloud Run job `ckne-lab-reaper` (ci/gcp-oidc/reaper.tf), started by
+# Cloud Scheduler every 10 minutes. GitHub's schedule is best-effort (a `*/30` cron fired only
+# every ~8 h), so this workflow is just a manual tool plus a once-a-day backup.
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "17 3 * * *"
   workflow_dispatch: {}
 
 permissions:
