@@ -1,7 +1,7 @@
 name: lab-up
 
 # Create up to 3 practice labs at a time on Hetzner and SSH into them.
-#   Actions -> lab-up -> Run workflow -> questions "q05 q12"
+#   Actions -> lab-up -> Run workflow -> questions "q05 a04"
 # The run summary shows the ssh commands. Root accepts your GitHub account's public
 # SSH keys (github.com/<you>.keys) and the keys in repo variable CKNE_SSH_PUBLIC_KEYS. Labs are destroyed by the reaper
 # after ttl_hours, or earlier with lab-down / ./labs/lab down <q>.
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       questions:
-        description: "1-3 questions, space separated (e.g. 'q05 q12')"
+        description: "1-3 questions, space separated (e.g. 'q05 q12 a04')"
         required: true
       ttl_hours:
         description: "Destroy automatically after N hours"
@@ -49,7 +49,7 @@ jobs:
           QUESTIONS: ${{ github.event.inputs.questions }}
         run: |
           t=$(gcloud secrets versions access latest --secret hetzner_key --project didiberman); echo "::add-mask::$t"
-          want=$(echo "$QUESTIONS" | tr ' ,' '\n\n' | grep . | sed -E 's/^[qQ]?0*([0-9]+)$/\1/' | xargs -n1 printf 'q%02d\n' | sort -u)
+          want=$(echo "$QUESTIONS" | tr ' ,' '\n\n' | grep . | tr 'A-Z' 'a-z' | sed -E 's/^(ckne-)?(task-?)?//; s/^a-?0*([0-9]+)$/a\1/; s/^q?0*([0-9]+)$/q\1/' | sed -E 's/^([qa])([0-9])$/\10\2/' | sort -u)
           for q in $want; do cut -f1 labs/labs.tsv | grep -qx "$q" || { echo "::error::unknown question $q"; exit 1; }; done
           running=$(curl -fsS -H "Authorization: Bearer $t" "https://api.hetzner.cloud/v1/servers?label_selector=ckne-lab&per_page=50" \
                     | jq -r '.servers[].labels["ckne-lab"]' | sort -u)

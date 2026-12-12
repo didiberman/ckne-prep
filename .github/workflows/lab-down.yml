@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       questions:
-        description: "Questions to destroy (e.g. 'q05 q12') or 'all'"
+        description: "Questions to destroy (e.g. 'q05 q12 a04') or 'all'"
         required: true
         default: "all"
 
@@ -32,7 +32,7 @@ jobs:
             want=$(curl -fsS -H "Authorization: Bearer $t" "https://api.hetzner.cloud/v1/servers?label_selector=ckne-lab&per_page=50" \
                    | jq -r '.servers[].labels["ckne-lab"]' | sort -u)
           else
-            want=$(echo "$QUESTIONS" | tr ' ,' '\n\n' | grep . | sed -E 's/^[qQ]?0*([0-9]+)$/\1/' | xargs -n1 printf 'q%02d\n' | sort -u)
+            want=$(echo "$QUESTIONS" | tr ' ,' '\n\n' | grep . | tr 'A-Z' 'a-z' | sed -E 's/^(ckne-)?(task-?)?//; s/^a-?0*([0-9]+)$/a\1/; s/^q?0*([0-9]+)$/q\1/' | sed -E 's/^([qa])([0-9])$/\10\2/' | sort -u)
           fi
           echo "matrix=$(echo "$want" | grep . | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 

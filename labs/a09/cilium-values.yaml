@@ -1,0 +1,5 @@
+# Istio on Cilium with kube-proxy replacement (https://istio.io/latest/docs/ambient/install/platform-prerequisites/#cilium, same for sidecars)
+cni:
+  exclusive: false
+socketLB:
+  hostNamespaceOnly: true

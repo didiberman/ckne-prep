@@ -6,9 +6,9 @@
 *.tfstate
 *.tfstate.*
 crash.log
-labs/q*/.lab/
+labs/[qa][0-9][0-9]/.lab/
 labs/.results/
 .terraform.lock.hcl
-labs/q*/backend_override.tf
+labs/[qa][0-9][0-9]/backend_override.tf
 __pycache__/
 *.pyc

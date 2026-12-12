@@ -3,6 +3,10 @@
 #   ROLE=cp       -> kubeadm init, Cilium, then the question's setup.sh
 #   ROLE=worker   -> kubeadm join
 #   ROLE=terminal -> plain "main terminal" box outside the cluster
+# Per-lab options in labs/<id>/lab.env (optional):
+#   CNI=cilium|none|bridge   none: the learner installs the CNI; bridge: plain bridge CNI, no Cilium
+#   KUBE_PROXY=0|1           1: keep kube-proxy (default: Cilium kube-proxy replacement)
+# Optional labs/<id>/pre-cilium.sh runs after kubeadm init, before the CNI (e.g. CRDs, extra NICs).
 # Progress: /var/lib/ckne/status (running:<stage> | ready | failed:<stage>)
 # Log:      /var/log/ckne-bootstrap.log
 set -Eeuo pipefail
@@ -18,6 +22,11 @@ source /etc/ckne/env
 source "$CKNE/common/versions.env"
 # shellcheck source=lib.sh
 source "$CKNE/common/lib.sh"
+CNI=cilium
+KUBE_PROXY=0
+# shellcheck source=/dev/null
+[[ -f "$CKNE/q/lab.env" ]] && source "$CKNE/q/lab.env"
+[[ "$CNI" == cilium ]] || KUBE_PROXY=1   # without Cilium something has to implement Services
 
 export DEBIAN_FRONTEND=noninteractive
 export KUBECONFIG=/etc/kubernetes/admin.conf
@@ -36,6 +45,11 @@ ARCH=$(dpkg --print-architecture) # amd64 | arm64
 # --------------------------------------------------------------------------
 stage network
 if ! done_marker network; then
+  if [[ "${CKNE_LOCAL:-0}" == 1 ]]; then
+  # local VMs (labs/local/lab-local): enp0s8 is a VXLAN between the VMs, set up before we start
+  ip -4 addr show enp0s8 | grep -q "$NODE_IP/" || { log "local mode: enp0s8 has no $NODE_IP"; exit 1; }
+  ip -br addr show enp0s8
+  else # Hetzner
   # Configure the Hetzner private NIC ourselves as "enp0s8" (like the simulator VMs).
   # The private network may be attached after cloud-init rendered netplan, so the
   # MAC comes from the metadata service instead of the running config.
@@ -80,13 +94,15 @@ PY
   retry 60 2 bash -c "ip -4 addr show enp0s8 | grep -q '$NODE_IP/'" || { log "enp0s8 did not get $NODE_IP"; exit 1; }
   for a in ${ALIAS_IPS:-}; do ip -4 addr show enp0s8 | grep -q "$a/" || { log "alias $a missing"; exit 1; }; done
   ip -br addr show enp0s8
+  fi
 
   hostnamectl set-hostname "$NODE_NAME"
   sed -i '/# ckne-lab$/d' /etc/hosts
   sed -i "/\s$NODE_NAME\(\s\|$\)/d" /etc/hosts
   {
-    echo "$CP_IP $CP_NAME # ckne-lab"
-    for i in $(seq 1 "${WORKERS:-0}"); do echo "192.168.100.$((31 + i)) $CP_NAME-node$i # ckne-lab"; done
+    echo "$CP_IP $CP_NAME ${HOST_ALIASES:-} # ckne-lab"
+    i=0
+    for w in ${WORKER_NAMES:-}; do i=$((i + 1)); echo "192.168.100.$((31 + i)) $w # ckne-lab"; done
     [[ "${TERMINAL:-0}" == 1 ]] && echo "192.168.100.10 terminal # ckne-lab"
   } >> /etc/hosts
   mark network
@@ -252,8 +268,7 @@ nodeRegistration:
   kubeletExtraArgs:
   - name: node-ip
     value: "$CP_IP"
-skipPhases:
-- addon/kube-proxy
+$( ((KUBE_PROXY)) || printf 'skipPhases:\n- addon/kube-proxy\n')
 ---
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
@@ -272,8 +287,49 @@ EOF
 fi
 
 # --------------------------------------------------------------------------
+stage pre-cilium
+if ! done_marker pre-cilium; then
+  retry 5 5 helm repo add cilium https://helm.cilium.io/ --force-update
+  retry 5 5 helm repo update
+  [[ -f "$CKNE/q/pre-cilium.sh" ]] && (cd "$CKNE/q" && bash ./pre-cilium.sh)
+  mark pre-cilium
+fi
+
+# --------------------------------------------------------------------------
+if [[ "$CNI" == bridge ]] && ! done_marker cni; then
+  stage cni-bridge
+  if [[ ! -x /opt/cni/bin/bridge ]]; then
+    mkdir -p /opt/cni/bin
+    retry 5 5 curl -fsSL "https://github.com/containernetworking/plugins/releases/download/$CNI_PLUGINS_VERSION/cni-plugins-linux-$ARCH-$CNI_PLUGINS_VERSION.tgz" | tar -xz -C /opt/cni/bin
+  fi
+  mkdir -p /etc/cni/net.d
+  cat > /etc/cni/net.d/10-bridge.conflist <<'EOF'
+{
+  "cniVersion": "1.0.0",
+  "name": "bridge",
+  "plugins": [
+    {
+      "type": "bridge",
+      "bridge": "cni0",
+      "isGateway": true,
+      "ipMasq": true,
+      "hairpinMode": true,
+      "ipam": {
+        "type": "host-local",
+        "ranges": [[{"subnet": "10.244.0.0/24"}]],
+        "routes": [{"dst": "0.0.0.0/0"}]
+      }
+    },
+    {"type": "portmap", "capabilities": {"portMappings": true}}
+  ]
+}
+EOF
+  mark cni
+fi
+
+# --------------------------------------------------------------------------
 stage cilium
-if ! done_marker cilium; then
+if [[ "$CNI" == cilium ]] && ! done_marker cilium; then
   sed "s/__CP_IP__/$CP_IP/g" "$CKNE/common/cilium-values.yaml" > /etc/ckne/cilium-values.base.yaml
   if [[ -f "$CKNE/q/cilium-values.yaml" ]]; then
     python3 - /etc/ckne/cilium-values.base.yaml "$CKNE/q/cilium-values.yaml" > /etc/ckne/cilium-values.yaml <<'PY'
@@ -288,8 +344,6 @@ PY
   else
     cp /etc/ckne/cilium-values.base.yaml /etc/ckne/cilium-values.yaml
   fi
-  retry 5 5 helm repo add cilium https://helm.cilium.io/ --force-update
-  retry 5 5 helm repo update
   retry 3 30 helm upgrade --install cilium cilium/cilium --version "$CILIUM_VERSION" \
     -n kube-system -f /etc/ckne/cilium-values.yaml --wait --timeout 10m
   mark cilium
@@ -298,15 +352,22 @@ fi
 # --------------------------------------------------------------------------
 stage cluster-ready
 expected=$((1 + ${WORKERS:-0}))
-retry 120 5 bash -c "[[ \$(kubectl get nodes --no-headers 2>/dev/null | grep -cw Ready) -ge $expected ]]"
-kubectl -n kube-system rollout status ds/cilium --timeout=10m
-kubectl -n kube-system rollout status deploy/coredns --timeout=10m
-retry 60 5 cilium status --wait --wait-duration 5m >/dev/null
+if [[ "$CNI" == none ]]; then # the learner installs the CNI: just wait for every node to register
+  retry 120 5 bash -c "[[ \$(kubectl get nodes --no-headers 2>/dev/null | wc -l) -ge $expected ]]"
+else
+  retry 120 5 bash -c "[[ \$(kubectl get nodes --no-headers 2>/dev/null | grep -cw Ready) -ge $expected ]]"
+  kubectl -n kube-system rollout status deploy/coredns --timeout=10m
+fi
+if [[ "$CNI" == cilium ]]; then
+  kubectl -n kube-system rollout status ds/cilium --timeout=10m
+  retry 60 5 cilium status --wait --wait-duration 5m >/dev/null
+fi
 
 # --------------------------------------------------------------------------
 stage shell
 if ! done_marker shell; then
   cat > /etc/profile.d/ckne.sh <<'EOF'
+[ "$(id -u)" = 0 ] || return 0   # the lab environment is root's
 export KUBECONFIG=/root/.kube/config
 alias k=kubectl
 source <(kubectl completion bash) 2>/dev/null
@@ -329,7 +390,7 @@ fi
 # --------------------------------------------------------------------------
 stage question-setup
 if ! done_marker question-setup; then
-  mkdir -p /course
+  mkdir -p /course /root/exam
   if [[ -f "$CKNE/q/setup.sh" ]]; then
     (cd "$CKNE/q" && bash ./setup.sh)
   fi

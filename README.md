@@ -1,6 +1,7 @@
 # CKNE prep – questions, answers and real practice labs
 
-Prep material for the Cilium / Kubernetes networking exam, based on the 20 simulator questions:
+Prep material for the Cilium / Kubernetes networking exam, based on the 20 simulator questions
+and 9 Isovalent practice tasks:
 
 - **Questions and worked answers.** The scenario text is verbatim from the simulator. Each answer covers the idea, commands, YAML, verification and gotchas.
 - **A disposable lab for every question.** Each lab is a real kubeadm + Cilium cluster on Hetzner Cloud with the same hosts, namespaces, workloads, `/course/<n>/` templates and traps as the question, plus an **automatic grader**.
@@ -56,7 +57,7 @@ Logging in shows a colourful message with the task, where the files are, and the
 
 | Path | Content |
 |---|---|
-| `/course/<n>/` | task files: templates, and where your results go |
+| `/course/<n>/` (`/root/exam/task<n>/` for a01–a09) | task files: templates, and where your results go |
 | `/root/ckne/TASK.md` | the task |
 | `/root/ckne/solution.sh` | reference solution, runnable with `bash` (spoiler) |
 | `/root/ckne/answer.md` | worked answer with explanation and gotchas (spoiler) |
@@ -101,6 +102,25 @@ after that accept it. Alternatively, clone the repo, log in with `gcloud`, set
 | 19 | CoreDNS logging + rewrite | ckne8532 | 1 | [q19](questions/q19-coredns-rewrite-and-logging.md) |
 | 20 | Service without selector + manual EndpointSlice | ckne5291 | 1 | [q20](questions/q20-service-without-selector-endpointslice.md) |
 
+### Isovalent practice tasks (A-01 – A-09)
+
+A separate track from Isovalent's practice environment. Same lab system: `./lab up a05`, or
+`a05` in the `lab-up` workflow, or for free on your own machine with
+`labs/local/lab-local up a05` ([Lima](labs/README.md#local-labs-lima-no-cloud)). Task files live in
+`/root/exam/task<n>/` instead of `/course/<n>/`.
+
+| ID | Topic | Nodes | Question + answer |
+|---|---|---|---|
+| a01 | Install Cilium 1.20.4, cluster-pool IPAM `10.200.0.0/16` (cluster starts without CNI) | 2 | [a01](questions/isovalent/a01-install-cilium.md) |
+| a02 | Repair a Service (endpoints listed, requests fail) | 1 | [a02](questions/isovalent/a02-repair-a-service.md) |
+| a03 | HTTPRoute header-based canary (Envoy Gateway) | 1 | [a03](questions/isovalent/a03-httproute-canary.md) |
+| a04 | Route an HTTPRoute through an InferencePool (Cilium 1.21 Gateway) | 1 | [a04](questions/isovalent/a04-inferencepool-route.md) |
+| a05 | Fix a CiliumEgressGatewayPolicy (wrong source IP) | 2 | [a05](questions/isovalent/a05-egress-gateway-policy.md) |
+| a06 | NetworkPolicy: only `app=client` may reach `server` | 1 | [a06](questions/isovalent/a06-networkpolicy-only-client.md) |
+| a07 | Istio PeerAuthentication STRICT (sidecar mode) | 1 | [a07](questions/isovalent/a07-istio-peerauthentication-strict.md) |
+| a08 | Restore pod connectivity with tcpdump + iptables (bridge CNI) | 1 | [a08](questions/isovalent/a08-restore-pod-connectivity.md) |
+| a09 | Find the failing call with Istio tracing in Jaeger | 1 | [a09](questions/isovalent/a09-istio-tracing-jaeger.md) |
+
 Each question file has the same layout: **Host / Topics**, **Scenario (as given)**, **Answer**,
 **Verify**, **Gotchas**.
 
@@ -141,7 +161,7 @@ Running every answer against a real cluster found mistakes that only show up on 
 ## Repository layout
 
 ```
-questions/          one file per question (scenario + answer)
+questions/          one file per question (scenario + answer); isovalent/ = tasks a01-a09
 images/             diagrams from the simulator (Q12, Q15)
 labs/               the labs: ./lab CLI, Terraform module, bootstrap, qNN/{setup,verify,solution}
 ci/gcp-oidc/        GCP side: OIDC identity pool, CI service account, state bucket, lab reaper

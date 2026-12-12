@@ -18,3 +18,12 @@ q17	ckne2705	0	0	initContainer with nftables redirect
 q18	ckne9348	0	0	Gateway API TLS termination + HTTP->HTTPS redirect
 q19	ckne8532	0	0	CoreDNS logging + rewrite
 q20	ckne5291	0	0	Service without selector + manual EndpointSlice
+a01	ckne1-control-plane	1	0	Install Cilium (cluster-pool IPAM 10.200.0.0/16)
+a02	ckne-taska-02	0	0	Repair a Service (targetPort)
+a03	ckne-taska-03	0	0	HTTPRoute header-based canary (Envoy Gateway)
+a04	ckne-taska-04	0	0	Route through an InferencePool (Gateway API Inference Extension)
+a05	ckne-taska-05	1	0	Fix a CiliumEgressGatewayPolicy
+a06	ckne-taska-06	0	0	NetworkPolicy: only app=client may reach server
+a07	ckne-taska-07	0	0	Istio PeerAuthentication STRICT mTLS
+a08	ckne-taska-08	0	0	Restore pod connectivity (iptables, tcpdump)
+a09	ckne-taska-09	0	0	Find the failing call with Istio tracing (Jaeger)

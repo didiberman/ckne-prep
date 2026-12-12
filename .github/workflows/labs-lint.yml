@@ -22,11 +22,11 @@ jobs:
         run: terraform fmt -check -recursive labs
       - name: terraform validate (every lab)
         run: |
-          for d in labs/q*/; do
+          for d in labs/[qa][0-9][0-9]/; do
             terraform -chdir="$d" init -backend=false -input=false >/dev/null
             terraform -chdir="$d" validate -no-color
           done
       - name: shellcheck
-        run: shellcheck -S warning labs/lab labs/common/*.sh labs/q*/setup.sh
+        run: shellcheck -S warning labs/lab labs/common/*.sh labs/[qa][0-9][0-9]/setup.sh labs/[qa][0-9][0-9]/pre-cilium.sh
       - name: bash syntax (verify/solution scripts)
-        run: for f in labs/q*/verify.sh labs/q*/solution.sh; do bash -n "$f"; done
+        run: for f in labs/[qa][0-9][0-9]/verify.sh labs/[qa][0-9][0-9]/solution.sh; do bash -n "$f"; done

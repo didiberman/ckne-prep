@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CKNE practice labs on ephemeral Hetzner VMs.
 #
-#   ./lab list                     list all questions
+#   ./lab list                     list all questions (q01-q20 simulator, a01-a09 Isovalent tasks)
 #   ./lab up q05                   create the VMs and build the question environment
 #   ./lab question q05             print the task
 #   ./lab ssh q05 [cp|worker1|terminal]
@@ -51,10 +51,12 @@ token() {
 
 qid() {
   local q=${1:-}
-  [[ -n "$q" ]] || die "missing question id (e.g. q05)"
-  q=$(tr '[:upper:]' '[:lower:]' <<<"$q"); q=${q#q}
+  local p=q
+  [[ -n "$q" ]] || die "missing question id (e.g. q05, or a03 for the Isovalent tasks)"
+  q=$(tr '[:upper:]' '[:lower:]' <<<"$q"); q=${q#ckne-}; q=${q#task}; q=${q#-}
+  if [[ "$q" == a* ]]; then p=a; q=${q#a}; q=${q#-}; else q=${q#q}; fi
   [[ "$q" =~ ^[0-9]+$ ]] || die "bad question id $1"
-  q=$(printf 'q%02d' "$((10#$q))")
+  q=$(printf '%s%02d' "$p" "$((10#$q))")
   [[ -d "$LABS_DIR/$q" ]] || die "unknown question $1"
   echo "$q"
 }
@@ -139,19 +141,19 @@ extra_keys() { # public keys from $CKNE_SSH_PUBLIC_KEYS (newline separated) and 
 }
 
 cmd_list() {
-  printf '%s%-4s %-10s %-5s %s%s\n' "$B" ID HOST NODES TOPIC "$N"
+  printf '%s%-4s %-20s %-5s %s%s\n' "$B" ID HOST NODES TOPIC "$N"
   while IFS=$'\t' read -r q host workers term title; do
     local n=$((1 + workers))
     [[ $term == 1 ]] && n="$n+t"
-    printf '%-4s %-10s %-5s %s\n' "$q" "$host" "$n" "$title"
+    printf '%-4s %-20s %-5s %s\n' "$q" "$host" "$n" "$title"
   done < "$LABS_DIR/labs.tsv"
 }
 
 cmd_question() {
   local q f
   q=$(qid "$1")
-  f=$(ls "$REPO_DIR"/questions/"$q"-*.md)
-  awk '/^# /{print; print ""} /^- \*\*Host/{print} /^## Scenario/{f=1; next} /^## Answer/{f=0} f' "$f"
+  f=$(find "$REPO_DIR/questions" -name "$q-*.md" | head -1)
+  awk '!t && /^# /{print; print ""; t=1} /^- \*\*Host/{print} /^## Scenario/{f=1; next} /^## Answer/{f=0} f' "$f"
   echo
   echo "Lab notes: you are root on the host above (./lab ssh $q). 'k' = kubectl."
   [[ $q == q13 ]] && echo "The 'main terminal' outside the cluster is: ./lab ssh q13 terminal (or 'ssh terminal' from the node)."
@@ -333,7 +335,7 @@ cmd_nuke() {
   for kind in server firewall network ssh-key; do
     for id in $(hcloud "$kind" list -l ckne-lab -o noheader -o columns=id); do hcloud "$kind" delete "$id" || true; done
   done
-  rm -rf "$LABS_DIR"/q*/terraform.tfstate* "$LABS_DIR"/q*/.lab
+  rm -rf "$LABS_DIR"/[qa][0-9][0-9]/terraform.tfstate* "$LABS_DIR"/[qa][0-9][0-9]/.lab
 }
 
 case ${1:-help} in

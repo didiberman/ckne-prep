@@ -2,8 +2,8 @@ variable "question" {
   description = "Question id, e.g. q05. Must match the labs/<question> directory."
   type        = string
   validation {
-    condition     = can(regex("^q[0-9]{2}$", var.question))
-    error_message = "question must look like q01..q20."
+    condition     = can(regex("^[qa][0-9]{2}$", var.question))
+    error_message = "question must look like q01..q20 (simulator) or a01..a09 (Isovalent tasks)."
   }
 }
 
@@ -16,6 +16,18 @@ variable "workers" {
   description = "Number of worker nodes (named <hostname>-node1, -node2, ...)."
   type        = number
   default     = 0
+}
+
+variable "worker_names" {
+  description = "Optional worker hostnames (default <hostname>-node1, -node2, ...)."
+  type        = list(string)
+  default     = []
+}
+
+variable "host_aliases" {
+  description = "Extra /etc/hosts names for the control-plane node (e.g. the exam's ssh target)."
+  type        = list(string)
+  default     = []
 }
 
 variable "terminal" {

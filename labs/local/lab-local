@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# Run a lab in local VMs (Lima) instead of Hetzner - free, nothing in the cloud.
+#
+#   ./local/lab-local up a05         create the VMs and build the lab
+#   ./local/lab-local ssh a05 [worker1]
+#   ./local/lab-local verify a05     grade your work
+#   ./local/lab-local solve a05      apply the reference solution (spoiler)
+#   ./local/lab-local test a05 [a08 ...]   up -> verify must FAIL -> solve -> verify must PASS -> down
+#   ./local/lab-local down a05       delete the VMs
+#   ./local/lab-local status         lab VMs on this machine
+#
+# Needs Lima (brew install lima). Each node is an Ubuntu 24.04 VM; the VMs share Lima's
+# user-v2 network (eth0), and a VXLAN on top of it plays the Hetzner private network: interface
+# enp0s8, 192.168.100.0/24, MTU 1450. The same bootstrap/setup/verify scripts run unchanged
+# (bootstrap.sh in CKNE_LOCAL=1 mode skips the Hetzner metadata part).
+#
+# Optional: CKNE_LOCAL_CPUS (4), CKNE_LOCAL_MEMORY (GiB, 5), CKNE_LOCAL_WORKER_MEMORY (GiB, 3)
+set -Eeuo pipefail
+
+LABS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO_DIR=$(dirname "$LABS_DIR")
+CPUS=${CKNE_LOCAL_CPUS:-4}
+MEM=${CKNE_LOCAL_MEMORY:-5}
+WMEM=${CKNE_LOCAL_WORKER_MEMORY:-3}
+
+if [[ -t 1 ]]; then B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'; else B="" G="" R="" Y="" N=""; fi
+say() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
+warn() { printf '%s!!%s %s\n' "$Y" "$N" "$*" >&2; }
+die() { printf '%sERROR:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+command -v limactl >/dev/null || die "Lima is not installed: brew install lima"
+
+qid() { # same ids as ./lab: q05, 5, a03, a-03, ckne-taskA-03
+  local q=${1:-} p=q
+  [[ -n "$q" ]] || die "missing lab id (e.g. a05)"
+  q=$(tr '[:upper:]' '[:lower:]' <<<"$q"); q=${q#ckne-}; q=${q#task}; q=${q#-}
+  if [[ "$q" == a* ]]; then p=a; q=${q#a}; q=${q#-}; else q=${q#q}; fi
+  [[ "$q" =~ ^[0-9]+$ ]] || die "bad lab id $1"
+  q=$(printf '%s%02d' "$p" "$((10#$q))")
+  [[ -d "$LABS_DIR/$q" ]] || die "unknown lab $1"
+  echo "$q"
+}
+
+# --- lab metadata (labs.tsv + main.tf) -------------------------------------------
+tsv() { awk -F'\t' -v q="$1" '$1 == q {print $'"$2"'}' "$LABS_DIR/labs.tsv"; }
+tf_list() { # q var -> space separated values of  var = ["a", "b"]
+  sed -n "s/^ *$2 *= *\[\(.*\)\]/\1/p" "$LABS_DIR/$1/main.tf" | tr -d '" ' | tr ',' ' '
+}
+host() { tsv "$1" 2; }
+workers() { tsv "$1" 3; }
+worker_name() { # q i (1-based)
+  local names
+  names=$(tf_list "$1" worker_names)
+  if [[ -n "$names" ]]; then echo "$names" | awk -v i="$2" '{print $i}'; else echo "$(host "$1")-node$2"; fi
+}
+vm() { echo "ckne-$1-$2"; } # q node(cp|worker1)
+nodes() { echo cp; local i; for ((i = 1; i <= $(workers "$1"); i++)); do echo "worker$i"; done; }
+node_ip() { [[ $2 == cp ]] && echo 192.168.100.31 || echo "192.168.100.$((31 + ${2#worker}))"; }
+exists() { limactl list -q 2>/dev/null | grep -qx "$(vm "$1" cp)"; }
+
+vsh() { local v=$1; shift; limactl shell --workdir / "$v" sudo "$@"; }   # run as root in a VM
+
+# --- bundle: what Terraform uploads on Hetzner ----------------------------------
+bundle() { # q -> tar.gz on stdout
+  local q=$1 tmp md f
+  tmp=$(mktemp -d)
+  mkdir -p "$tmp/common" "$tmp/q"
+  (cd "$LABS_DIR/common" && tar -cf - --exclude __pycache__ .) | tar -xf - -C "$tmp/common"
+  for f in setup.sh pre-cilium.sh lab.env cilium-values.yaml verify.sh solution.sh files; do
+    [[ -e "$LABS_DIR/$q/$f" ]] && cp -R "$LABS_DIR/$q/$f" "$tmp/q/"
+  done
+  md=$(find "$REPO_DIR/questions" -name "$q-*.md" | head -1)
+  cp "$md" "$tmp/q/question.md"
+  tar -czf - -C "$tmp" common q
+  rm -rf "$tmp"
+}
+
+env_file() { # q node token
+  local q=$1 n=$2 i names="" role=cp name
+  for ((i = 1; i <= $(workers "$q"); i++)); do names="$names $(worker_name "$q" "$i")"; done
+  name=$(host "$q")
+  if [[ $n != cp ]]; then role=worker; name=$(worker_name "$q" "${n#worker}"); fi
+  cat <<EOF
+LAB="$q"
+CP_NAME="$(host "$q")"
+CP_IP="192.168.100.31"
+WORKERS="$(workers "$q")"
+WORKER_NAMES="${names# }"
+HOST_ALIASES="$(tf_list "$q" host_aliases)"
+TERMINAL="0"
+KUBEADM_TOKEN="$3"
+ROLE="$role"
+NODE_NAME="$name"
+NODE_IP="$(node_ip "$q" "$n")"
+PUBLIC_IP="$(node_ip "$q" "$n")"
+ALIAS_IPS="$(tf_list "$q" alias_ips)"
+CKNE_LOCAL="1"
+EOF
+}
+
+# --- commands ---------------------------------------------------------------------
+cmd_up() {
+  local q n v mem token key peers ip
+  q=$(qid "$1")
+  exists "$q" && die "$q already exists locally (./local/lab-local down $q)"
+  [[ $(tsv "$q" 4) == 1 ]] && die "$q needs a terminal VM - not supported locally yet"
+  token="$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 6).$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 16)"
+  key=$(mktemp -d)/id_ed25519
+  ssh-keygen -q -t ed25519 -N '' -C "ckne-$q" -f "$key"
+
+  for n in $(nodes "$q"); do
+    v=$(vm "$q" "$n"); mem=$MEM; [[ $n == cp ]] || mem=$WMEM
+    say "creating VM $v (${CPUS} CPU, ${mem} GiB)"
+    limactl create -y --name "$v" --cpus "$CPUS" --memory "$mem" --disk 30 --plain \
+      --network lima:user-v2 template:ubuntu-24.04 >/dev/null 2>&1 || die "limactl create $v failed"
+    limactl start -y "$v" >/dev/null 2>&1 || die "limactl start $v failed (limactl start $v for details)"
+  done
+
+  # underlay addresses of all nodes (Lima user-v2 = the VM's only NIC, eth0)
+  peers=""
+  for n in $(nodes "$q"); do
+    ip=$(vsh "$(vm "$q" "$n")" sh -c "ip -4 -o addr show eth0 | awk '{print \$4}' | cut -d/ -f1")
+    [[ -n "$ip" ]] || die "no eth0 address on $(vm "$q" "$n")"
+    peers="$peers $n=$ip"
+  done
+
+  for n in $(nodes "$q"); do
+    v=$(vm "$q" "$n")
+    say "provisioning $v"
+    # enp0s8 = VXLAN to every other node (the "private network")
+    local me="" others="" p
+    for p in $peers; do if [[ ${p%%=*} == "$n" ]]; then me=${p#*=}; else others="$others ${p#*=}"; fi; done
+    vsh "$v" sh -c "
+      set -e
+      ip link add enp0s8 type vxlan id 100 dstport 4790 dev eth0 local $me
+      for o in $others; do bridge fdb append 00:00:00:00:00:00 dev enp0s8 dst \$o; done
+      ip link set enp0s8 mtu 1450 up
+      ip addr add $(node_ip "$q" "$n")/24 dev enp0s8
+      for a in $(tf_list "$q" alias_ips); do ip addr add \$a/32 dev enp0s8; done
+      [ \"\$(dpkg --print-architecture)\" = arm64 ] && { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -yqq qemu-user-static >/dev/null; } || true
+      mkdir -p /opt/ckne /etc/ckne /var/lib/ckne /root/.ssh"
+    bundle "$q" | vsh "$v" tar -xzf - -C /opt/ckne
+    env_file "$q" "$n" "$token" | vsh "$v" tee /etc/ckne/env >/dev/null
+    vsh "$v" tee /etc/ckne/id_ed25519 <"$key" >/dev/null
+    vsh "$v" tee -a /root/.ssh/authorized_keys <"$key.pub" >/dev/null
+    vsh "$v" sh -c "chmod 600 /etc/ckne/id_ed25519 /root/.ssh/authorized_keys
+      cp /opt/ckne/common/ckne-bootstrap.service /etc/systemd/system/
+      systemctl daemon-reload && systemctl start --no-block ckne-bootstrap.service"
+  done
+  rm -rf "$(dirname "$key")"
+  wait_ready "$q"
+  "$LABS_DIR/lab" question "$q"
+  echo; say "shell: ./local/lab-local ssh $q    grade: ./local/lab-local verify $q"
+}
+
+wait_ready() {
+  local q=$1 n s start pending
+  start=$(date +%s)
+  say "waiting for $q to finish bootstrapping"
+  while :; do
+    pending=0
+    for n in $(nodes "$q"); do
+      s=$(vsh "$(vm "$q" "$n")" cat /var/lib/ckne/status 2>/dev/null || echo booting)
+      case $s in
+        ready) ;;
+        failed*)
+          warn "$n: $s - last log lines:"
+          vsh "$(vm "$q" "$n")" tail -40 /var/log/ckne-bootstrap.log || true
+          die "bootstrap of $q failed on $n"
+          ;;
+        *) pending=1; printf '\r   %-8s %-28s (%ds)   ' "$n" "$s" "$(($(date +%s) - start))" ;;
+      esac
+    done
+    ((pending == 0)) && break
+    (($(date +%s) - start > 2700)) && die "timed out waiting for $q"
+    sleep 10
+  done
+  printf '\r%60s\r' ""
+  say "${G}$q is ready${N} ($(($(date +%s) - start))s)"
+}
+
+run_remote() { # q < script
+  vsh "$(vm "$1" cp)" bash -c 'f=$(mktemp /root/.ckne-run.XXXXXX); cat > "$f"; bash "$f" </dev/null; rc=$?; rm -f "$f"; exit $rc'
+}
+
+cmd_verify() {
+  local q
+  q=$(qid "$1"); exists "$q" || die "$q is not running locally"
+  printf '%s%s verification%s\n' "$B" "$(tr '[:lower:]' '[:upper:]' <<<"$q")" "$N"
+  { echo "CKNE_COLOR=$([[ -t 1 ]] && echo 1 || echo 0)"; cat "$LABS_DIR/common/verify-lib.sh" "$LABS_DIR/$q/verify.sh"; } | run_remote "$q"
+}
+
+cmd_solve() {
+  local q
+  q=$(qid "$1"); exists "$q" || die "$q is not running locally"
+  run_remote "$q" <"$LABS_DIR/$q/solution.sh"
+}
+
+cmd_ssh() {
+  local q n=cp
+  q=$(qid "$1"); shift
+  [[ $# -gt 0 && $1 != -- ]] && { n=$1; shift; }
+  [[ ${1:-} == -- ]] && shift
+  if [[ $# -gt 0 ]]; then vsh "$(vm "$q" "$n")" "$@"; else limactl shell --workdir / "$(vm "$q" "$n")" sudo -i; fi
+}
+
+cmd_down() {
+  local q n
+  q=$(qid "$1")
+  for n in $(nodes "$q"); do limactl delete -f "$(vm "$q" "$n")" >/dev/null 2>&1 || true; done
+  say "$q deleted"
+}
+
+cmd_test() {
+  local q a rc1 rc2 out log keep=0
+  local -a results=() args=()
+  for a in "$@"; do [[ $a == --keep ]] && keep=1 || args+=("$a"); done
+  mkdir -p "$LABS_DIR/.results"
+  for q in "${args[@]}"; do
+    q=$(qid "$q")
+    log="$LABS_DIR/.results/$q.local.log"
+    say "TEST $q locally (log: labs/.results/$q.local.log)"
+    {
+      echo "### $q $(date -u +%FT%TZ) (local)"
+      cmd_up "$q"
+      echo "### verify before solution (must FAIL)"
+      set +e; out=$(cmd_verify "$q" 2>&1); rc1=$?; set -e; echo "$out"
+      grep -q 'RESULT:' <<<"$out" || { echo "!! grader output incomplete"; rc1=2; }
+      echo "### solution"
+      cmd_solve "$q"
+      echo "### verify after solution (must PASS)"
+      set +e; out=$(cmd_verify "$q" 2>&1); rc2=$?; set -e; echo "$out"
+      grep -q 'RESULT: PASS' <<<"$out" || rc2=1
+      echo "### result: before=$rc1 after=$rc2"
+    } 2>&1 | tee "$log" | grep -E '^(###|==>|  (PASS|FAIL)|RESULT|ERROR|!!)' || true
+    if grep -q '### result: before=1 after=0' "$log"; then results+=("${G}PASS${N} $q"); else results+=("${R}FAIL${N} $q"); fi
+    ((keep)) || cmd_down "$q" >/dev/null 2>&1 || warn "could not delete $q - run ./local/lab-local down $q"
+  done
+  echo; say "test summary"; printf '  %s\n' "${results[@]}"
+}
+
+case ${1:-help} in
+  up | create) cmd_up "${2:-}" ;;
+  ssh) shift; cmd_ssh "$@" ;;
+  verify | check) cmd_verify "${2:-}" ;;
+  solve | solution) cmd_solve "${2:-}" ;;
+  down | destroy) cmd_down "${2:-}" ;;
+  test) shift; cmd_test "$@" ;;
+  status) limactl list 2>/dev/null | awk 'NR == 1 || $1 ~ /^ckne-/' ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

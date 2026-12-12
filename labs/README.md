@@ -71,6 +71,8 @@ Pinned versions are in [`common/versions.env`](common/versions.env).
 | `terraform/modules/lab` | servers, private network, firewall, generated SSH key; uploads `common/` + the question's `setup.sh`, `cilium-values.yaml`, `files/` |
 | `common/bootstrap.sh` | runs on every VM as `ckne-bootstrap.service`: configures the private NIC as `enp0s8` from the Hetzner metadata service, packages, kubeadm init/join, Cilium, then the question's `setup.sh` |
 | `common/cilium-values.yaml` + `qNN/cilium-values.yaml` | base + question-specific Cilium Helm values (Hubble relay/UI, BGP, Istio prerequisites) |
+| `qNN/lab.env` *(optional)* | cluster options: `CNI=cilium\|none\|bridge`, `KUBE_PROXY=1`, `CILIUM_VERSION=…` |
+| `qNN/pre-cilium.sh` *(optional)* | runs after `kubeadm init`, before the CNI: CRDs the Cilium operator needs at start, extra NICs |
 | `qNN/setup.sh`, `qNN/files/` | the question's starting state: namespaces, workloads, templates in `/course/<n>/`, baselines for "don't change X" checks |
 | `qNN/verify.sh` + `common/verify-lib.sh` | grader: one check per requirement, plus least-privilege and "nothing else changed" checks |
 | `qNN/solution.sh` | reference solution written like an exam walkthrough |
@@ -109,6 +111,40 @@ solution:
 
 The graders also catch typical wrong answers, e.g. Q14 rejects deny-only policies because it sees
 DNS AUDITed, and Q08 rejects a policy that also selects `app=exiter` Pods in other namespaces.
+
+Isovalent tasks (2026-12-12; a02/a03/a06/a07 on Hetzner, the rest locally with Lima):
+
+| Lab | Where | Before | After | | Lab | Where | Before | After |
+|---|---|---|---|---|---|---|---|---|
+| a01 | local | 0/9 | 9/9 | | a06 | Hetzner | 4/9 | 9/9 |
+| a02 | Hetzner | 4/7 | 7/7 | | a07 | Hetzner | 4/9 | 9/9 |
+| a03 | Hetzner | 0/8 | 8/8 | | a08 | local | 2/4 | 4/4 |
+| a04 | local | 4/6 | 6/6 | | a09 | local | 3/6 | 6/6 |
+| a05 | local | 7/9 | 9/9 | | | | | |
+
+### Local labs (Lima, no cloud)
+
+`local/lab-local` runs a lab in VMs on your own machine instead of Hetzner – free, and nothing
+in the cloud. Needs [Lima](https://lima-vm.io) (`brew install lima`).
+
+```bash
+./local/lab-local up a05          # create the VMs and build the lab (~15-30 min)
+./local/lab-local ssh a05         # root on the control plane; "ssh a05 worker1" for the worker
+./local/lab-local verify a05      # grade your work
+./local/lab-local solve a05       # apply the reference solution (spoiler)
+./local/lab-local test a05 [a08 …] # fail -> solve -> pass -> delete; --keep keeps the VMs
+./local/lab-local down a05        # delete the VMs
+./local/lab-local status
+```
+
+- One Ubuntu 24.04 VM per node (control plane 4 CPU / 5 GiB, worker 3 GiB; override with
+  `CKNE_LOCAL_CPUS`, `CKNE_LOCAL_MEMORY`, `CKNE_LOCAL_WORKER_MEMORY`). A 2-node lab needs ~8 GiB free.
+- The VMs share Lima's `user-v2` network; a VXLAN on top plays the Hetzner private network
+  (`enp0s8`, `192.168.100.0/24`, MTU 1450). `bootstrap.sh` runs with `CKNE_LOCAL=1`, which only
+  skips the Hetzner metadata/netplan part – setup, verify and solution scripts are the same.
+- Apple Silicon: the VMs are arm64; `qemu-user-static` runs amd64-only images (a04's Endpoint Picker).
+- Interrupting `lab-local` (Ctrl-C) can stop the VMs with it; `down` and start again.
+- Logs of `test`: `labs/.results/<q>.local.log`.
 
 ## GitHub Actions
 
@@ -171,6 +207,19 @@ gh variable set CKNE_SSH_PUBLIC_KEYS   --body "$(cat ~/.ssh/id_rsa.pub)"
 | `User project specified in the request is invalid` (GCS) | your gcloud ADC has another quota project. `./lab` sets `GOOGLE_CLOUD_QUOTA_PROJECT` when `CKNE_STATE_BUCKET` is set; for direct `terraform` use, export it yourself |
 | `Permission denied (publickey)` on `ssh root@<ip>` | your key isn't on GitHub or in `CKNE_SSH_PUBLIC_KEYS`, or the lab is older than the key – use `./lab ssh` |
 | lost track of labs | `./lab status`, then `./lab down <q>` or `./lab nuke` |
+
+## Isovalent tasks (a01–a09)
+
+Same layout as the simulator labs (`aNN/` + `questions/isovalent/aNN-*.md`); `./lab` and the
+workflows accept `a05`, `a-05` or `ckne-taskA-05`. The node also answers to `ckne-taskA-NN`.
+
+| Lab | Special setup |
+|---|---|
+| a01 | `CNI=none` + kube-proxy: nodes `ckne1-control-plane` / `ckne1-worker` start NotReady, the learner installs Cilium |
+| a04 | Cilium **1.21.0-pre.5** (first release with InferencePool support in its Gateway), Gateway API + GIE CRDs installed in `pre-cilium.sh` |
+| a05 | `pre-cilium.sh` builds the "external" network: `net0` (172.18.250.2 + .42) and the invoicing API in netns `api` (172.18.250.10:8000), macvlans on a dummy; Cilium attaches to `net0` |
+| a07, a09 | Istio sidecar mode (`socketLB.hostNamespaceOnly`); a09 adds Jaeger (UI on NodePort `30009`, path `/jaeger/`) and 100% trace sampling |
+| a08 | `CNI=bridge` + kube-proxy, no Cilium: pod-to-pod traffic passes the iptables FORWARD chain |
 
 ## Differences from the simulator
 

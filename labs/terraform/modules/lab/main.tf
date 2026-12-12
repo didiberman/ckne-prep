@@ -33,7 +33,7 @@ locals {
   cp_ip      = "192.168.100.31"
 
   workers = [for i in range(var.workers) : {
-    name = "${var.hostname}-node${i + 1}"
+    name = length(var.worker_names) > i ? var.worker_names[i] : "${var.hostname}-node${i + 1}"
     ip   = "192.168.100.${32 + i}"
   }]
 
@@ -41,11 +41,11 @@ locals {
   # files/, grader and reference solution, plus the question text (questions/qNN-*.md).
   # The VM shows the task on login and keeps the spoilers in /root/ckne/.
   q_files = sort(concat(
-    tolist(fileset(local.q_dir, "{setup.sh,cilium-values.yaml,verify.sh,solution.sh}")),
+    tolist(fileset(local.q_dir, "{setup.sh,pre-cilium.sh,lab.env,cilium-values.yaml,verify.sh,solution.sh}")),
     tolist(fileset(local.q_dir, "files/**")),
   ))
   questions_dir = "${local.labs_dir}/../questions"
-  question_md   = one(fileset(local.questions_dir, "${var.question}-*.md"))
+  question_md   = one(fileset(local.questions_dir, "**/${var.question}-*.md"))
 
   common_files = [for f in fileset(local.common_dir, "**") : f if !strcontains(f, "__pycache__")]
 
@@ -60,6 +60,8 @@ locals {
     CP_NAME       = var.hostname
     CP_IP         = local.cp_ip
     WORKERS       = var.workers
+    WORKER_NAMES  = join(" ", [for w in local.workers : w.name])
+    HOST_ALIASES  = join(" ", var.host_aliases)
     TERMINAL      = var.terminal ? 1 : 0
     KUBEADM_TOKEN = "${random_string.token_id.result}.${random_string.token_secret.result}"
   }

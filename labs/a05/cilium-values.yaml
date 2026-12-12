@@ -1,0 +1,7 @@
+egressGateway:
+  enabled: true
+# Cilium must attach to net0 as well: the egress gateway SNATs on the interface the traffic leaves by
+devices:
+- eth0
+- enp0s8
+- net0

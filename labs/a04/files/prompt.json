@@ -1,0 +1,8 @@
+{
+  "model": "meta-llama/Llama-3.1-8B-Instruct",
+  "messages": [
+    {"role": "system", "content": "You are a helpful assistant for a Kubernetes networking team. Answer briefly and precisely."},
+    {"role": "user", "content": "Explain in two sentences why routing repeated requests of the same conversation to the same model server replica is faster than spreading them randomly."}
+  ],
+  "max_tokens": 50
+}

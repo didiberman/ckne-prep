@@ -1,0 +1,4 @@
+gatewayAPI:
+  enabled: true
+  inferenceExtension:
+    enabled: true

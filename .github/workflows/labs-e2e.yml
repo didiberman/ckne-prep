@@ -4,12 +4,12 @@ name: labs-e2e
 # Auth: GitHub OIDC -> GCP Workload Identity Federation -> Secret Manager (hetzner_key).
 # No long-lived credentials are stored in GitHub.
 # Manual only: every run creates real VMs. Run it after changing a lab:
-#   gh workflow run labs-e2e -f questions="q05 q12"
+#   gh workflow run labs-e2e -f questions="q05 q12 a04"
 on:
   workflow_dispatch:
     inputs:
       questions:
-        description: "Questions to test, e.g. 'q01 q05' or 'all'"
+        description: "Labs to test, e.g. 'q01 q05 a04' or 'all'"
         required: true
         default: "q01"
 
@@ -33,7 +33,7 @@ jobs:
         run: |
           q="${{ github.event.inputs.questions }}"
           [ "$(echo $q)" = "all" ] && q=$(cut -f1 labs/labs.tsv | tr '\n' ' ')
-          matrix=$(echo $q | tr ' ' '\n' | grep -E '^q[0-9]{2}$' | sort -u | jq -R . | jq -sc .)
+          matrix=$(echo $q | tr ' ' '\n' | tr 'A-Z' 'a-z' | sed -E 's/^(ckne-)?(task-?)?//; s/^a-?0*([0-9]+)$/a\1/; s/^q?0*([0-9]+)$/q\1/' | sed -E 's/^([qa])([0-9])$/\10\2/' | grep -E '^[qa][0-9]{2}$' | sort -u | jq -R . | jq -sc .)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "testing: $matrix"
 
